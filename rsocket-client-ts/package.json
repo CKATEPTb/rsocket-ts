@@ -1,6 +1,6 @@
 {
   "name": "rsocket-client-ts",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "Complete RSocket requester runtime with WebSocket, WebTransport, and TCP transports for TypeScript.",
   "type": "module",
   "main": "./dist/index.js",
@@ -30,8 +30,8 @@
   },
   "dependencies": {
     "reactor-core-ts": "^3.3.0",
-    "rsocket-core-ts": "^1.1.0",
-    "rsocket-frames-ts": "^3.0.0"
+    "rsocket-core-ts": "^2.0.0",
+    "rsocket-frames-ts": "^3.0.1"
   },
   "devDependencies": {
     "@types/node": "^26.1.1",

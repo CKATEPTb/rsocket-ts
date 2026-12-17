@@ -38,6 +38,8 @@
         "RSocketRoute": "TypeAlias",
         "RSocketTcpDuplexSocket": "Interface",
         "RSocketTcpEventSocket": "Interface",
+        "RSocketTimerHandle": "TypeAlias",
+        "RSocketTransportClock": "Interface",
         "RSocketTransportClose": "Interface",
         "RSocketTransportCloseOptions": "Interface",
         "RSocketTransportConnection": "Interface",
@@ -1427,6 +1429,14 @@
           "abstract": false,
           "hash": "OfWsbQAjleC3UhAVN2dfVugxrO5hJccZrkvTo2QfBEE"
         },
+        "rsocket-core-ts!RSocketInactivityTimer:constructor(1)": {
+          "kind": "Constructor",
+          "name": "",
+          "parent": "rsocket-core-ts!RSocketInactivityTimer:class",
+          "optional": false,
+          "abstract": false,
+          "hash": "QWE6-z9LvWtOL6oPe3-IPITY4lm2CCer2rg72Jpm608"
+        },
         "rsocket-core-ts!RSocketInactivityTimer#isAlive:member(1)": {
           "kind": "Method",
           "name": "isAlive",
@@ -1763,6 +1773,54 @@
           "abstract": false,
           "hash": "-XzUVOSDm4JbJkHaJ3A1i_WLATw4zFVmcgSxQ4IJgS0"
         },
+        "rsocket-core-ts!RSocketTimerHandle:type": {
+          "kind": "TypeAlias",
+          "name": "RSocketTimerHandle",
+          "parent": "",
+          "optional": false,
+          "abstract": false,
+          "hash": "gnjtTY02vysi_Yl_CBAH0p3otBq0HJxy_wMupKo5ieM"
+        },
+        "rsocket-core-ts!RSocketTransportClock:interface": {
+          "kind": "Interface",
+          "name": "RSocketTransportClock",
+          "parent": "",
+          "optional": false,
+          "abstract": false,
+          "hash": "4AsRIcLfgK8bgVoA6fIYoyiqTMh8UNbcK3-el2KB9wI"
+        },
+        "rsocket-core-ts!RSocketTransportClock#clearInterval:member(1)": {
+          "kind": "MethodSignature",
+          "name": "clearInterval",
+          "parent": "rsocket-core-ts!RSocketTransportClock:interface",
+          "optional": false,
+          "abstract": false,
+          "hash": "hZfLmCjoz3NMF8dK2fMOOM_ShXO2agInDGWsQ7CKYCk"
+        },
+        "rsocket-core-ts!RSocketTransportClock#clearTimeout:member(1)": {
+          "kind": "MethodSignature",
+          "name": "clearTimeout",
+          "parent": "rsocket-core-ts!RSocketTransportClock:interface",
+          "optional": false,
+          "abstract": false,
+          "hash": "iQrcV6Re08m_vbzf5SMxg81v1NiqTaqCfg16U7Nkmio"
+        },
+        "rsocket-core-ts!RSocketTransportClock#setInterval:member(1)": {
+          "kind": "MethodSignature",
+          "name": "setInterval",
+          "parent": "rsocket-core-ts!RSocketTransportClock:interface",
+          "optional": false,
+          "abstract": false,
+          "hash": "pwwQPHfXAJghzdL5KUP95f_HdoLVZWfpCQRsRSHiW5k"
+        },
+        "rsocket-core-ts!RSocketTransportClock#setTimeout:member(1)": {
+          "kind": "MethodSignature",
+          "name": "setTimeout",
+          "parent": "rsocket-core-ts!RSocketTransportClock:interface",
+          "optional": false,
+          "abstract": false,
+          "hash": "G-B9WvGA78iZERX8Szfw_9zH94_OAKnZ5WTdjmpcYT8"
+        },
         "rsocket-core-ts!RSocketTransportClose:interface": {
           "kind": "Interface",
           "name": "RSocketTransportClose",
@@ -2098,6 +2156,14 @@
           "optional": true,
           "abstract": false,
           "hash": "Uo8cxw11gUhBsUXC7a7JgJv0bA6M8bPMM1HWoKCVdDI"
+        },
+        "rsocket-core-ts!RSocketWebTransportConnectionOptions#transportClock:member": {
+          "kind": "PropertySignature",
+          "name": "transportClock",
+          "parent": "rsocket-core-ts!RSocketWebTransportConnectionOptions:interface",
+          "optional": true,
+          "abstract": false,
+          "hash": "qKpCnASF_HOGe6jU41zUQjFt03onhKZWC8I5W3D389M"
         },
         "rsocket-core-ts!RSocketWebTransportConnectionOptions#unreliableFireAndForget:member": {
           "kind": "PropertySignature",
@@ -2449,7 +2515,7 @@
           "parent": "",
           "optional": false,
           "abstract": false,
-          "hash": "LkipQ2ipFSlDhqBCxkRULsv-cy-urTmOHLxFWr0nL9Y"
+          "hash": "G0ZsAoVb3MWXxhg0q1Pf8qSbqJaBD8V3I1_bXUv89Z0"
         },
         "rsocket-core-ts!webSocketBinaryData:function(1)": {
           "kind": "Function",

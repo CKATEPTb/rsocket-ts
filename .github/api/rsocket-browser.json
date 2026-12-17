@@ -79,7 +79,7 @@
           "parent": "",
           "optional": false,
           "abstract": true,
-          "hash": "rWymdiS10nJYxidHurc-32LndXIHZv4nPpWQFYhbbvg"
+          "hash": "mnUz144eCWXjmVC9R2v2CaJMjXX-wm4UzAxAH66-mn8"
         },
         "rsocket-browser!FireAndForgetController:constructor(1)": {
           "kind": "Constructor",
@@ -89,21 +89,13 @@
           "abstract": false,
           "hash": "yVK9JF-y1fjCNjjcU3cJ7KEaRs1j8mBxEb8DOI-cRIs"
         },
-        "rsocket-browser!FireAndForgetController#data:member(1)": {
-          "kind": "Method",
-          "name": "data",
-          "parent": "rsocket-browser!FireAndForgetController:class",
-          "optional": false,
-          "abstract": false,
-          "hash": "8FkPXk4eGquJpkGljICfg87fxPQGdyXRFoRcAeBejX0"
-        },
         "rsocket-browser!RequestChannelController:class": {
           "kind": "Class",
           "name": "RequestChannelController",
           "parent": "",
           "optional": false,
           "abstract": true,
-          "hash": "tpgm47gopB1WV60Dhakng7dXAoiqe2MC7i7WDbcxMh0"
+          "hash": "t9JKPBch-nYDFxou0EmwuHddNFc77o9Df2T7IuNKzJY"
         },
         "rsocket-browser!RequestChannelController:constructor(1)": {
           "kind": "Constructor",
@@ -112,6 +104,14 @@
           "optional": false,
           "abstract": false,
           "hash": "9zHIEWveei75ud4ztOoMEDdKfjJGYQRr6GFGerejqFY"
+        },
+        "rsocket-browser!RequestChannelController#input:member(1)": {
+          "kind": "Method",
+          "name": "input",
+          "parent": "rsocket-browser!RequestChannelController:class",
+          "optional": false,
+          "abstract": false,
+          "hash": "p9LVc8lIT9sbE13Ix1nja65c1Vv0nbGO-36LBv8mEgU"
         },
         "rsocket-browser!RequestChannelController#response:member(1)": {
           "kind": "Method",
@@ -127,7 +127,7 @@
           "parent": "",
           "optional": false,
           "abstract": true,
-          "hash": "PD4mt4KHnkKih12gTh0aFDavbAQrRmJEPBeHOKqcRTc"
+          "hash": "ddZJolyu50f6Ad-1t57eZmPix7FKcb5UugVB8JKcaec"
         },
         "rsocket-browser!RequestResponseController:constructor(1)": {
           "kind": "Constructor",
@@ -136,14 +136,6 @@
           "optional": false,
           "abstract": false,
           "hash": "yVK9JF-y1fjCNjjcU3cJ7KEaRs1j8mBxEb8DOI-cRIs"
-        },
-        "rsocket-browser!RequestResponseController#data:member(1)": {
-          "kind": "Method",
-          "name": "data",
-          "parent": "rsocket-browser!RequestResponseController:class",
-          "optional": false,
-          "abstract": false,
-          "hash": "8FkPXk4eGquJpkGljICfg87fxPQGdyXRFoRcAeBejX0"
         },
         "rsocket-browser!RequestResponseController#response:member(1)": {
           "kind": "Method",
@@ -159,7 +151,7 @@
           "parent": "",
           "optional": false,
           "abstract": true,
-          "hash": "YZMp09LdpFq9Uki3ALngXNIFhZOIXr9B0iqVS38i3QQ"
+          "hash": "BsCN0DOvDSF96HwdMl_UGMsNhSh-35GH8ul8tKwOuQc"
         },
         "rsocket-browser!RequestStreamController:constructor(1)": {
           "kind": "Constructor",
@@ -168,14 +160,6 @@
           "optional": false,
           "abstract": false,
           "hash": "9zHIEWveei75ud4ztOoMEDdKfjJGYQRr6GFGerejqFY"
-        },
-        "rsocket-browser!RequestStreamController#data:member(1)": {
-          "kind": "Method",
-          "name": "data",
-          "parent": "rsocket-browser!RequestStreamController:class",
-          "optional": false,
-          "abstract": false,
-          "hash": "8FkPXk4eGquJpkGljICfg87fxPQGdyXRFoRcAeBejX0"
         },
         "rsocket-browser!RequestStreamController#response:member(1)": {
           "kind": "Method",

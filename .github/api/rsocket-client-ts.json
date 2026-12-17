@@ -998,7 +998,7 @@
           "parent": "",
           "optional": false,
           "abstract": false,
-          "hash": "Xv2m7KzCa1PRGncSYHRO1Z4yLUr_9nSoQpxxxEIviUY"
+          "hash": "ibb9NOAAdWIXfzng4mtJSKbtjTfzjxzfrTWpYa_OE3I"
         },
         "rsocket-client-ts!~RSocketOptions#events:member": {
           "kind": "PropertySignature",
@@ -1032,6 +1032,30 @@
           "abstract": false,
           "hash": "2uqwwHUkLYx4lvQsYfsNINkaiuUvnmrce_wam498kp0"
         },
+        "rsocket-client-ts!~RSocketPayloadController:class": {
+          "kind": "Class",
+          "name": "RSocketPayloadController",
+          "parent": "",
+          "optional": false,
+          "abstract": true,
+          "hash": "TcjzXIpIo7HLJ9IFmOy2wJcAeDyqSBrAvzF_UCC0HSA"
+        },
+        "rsocket-client-ts!~RSocketPayloadController#data:member(1)": {
+          "kind": "Method",
+          "name": "data",
+          "parent": "rsocket-client-ts!~RSocketPayloadController:class",
+          "optional": false,
+          "abstract": false,
+          "hash": "8FkPXk4eGquJpkGljICfg87fxPQGdyXRFoRcAeBejX0"
+        },
+        "rsocket-client-ts!~RSocketPayloadController#payload:member(1)": {
+          "kind": "Method",
+          "name": "payload",
+          "parent": "rsocket-client-ts!~RSocketPayloadController:class",
+          "optional": false,
+          "abstract": false,
+          "hash": "DhaAwfgJ8_lNGTpaQch0iyuaJNydxJe472DPlFonU0A"
+        },
         "rsocket-client-ts!~RSocketReconnectOptionInput:interface": {
           "kind": "Interface",
           "name": "RSocketReconnectOptionInput",
@@ -1054,7 +1078,7 @@
           "parent": "",
           "optional": false,
           "abstract": false,
-          "hash": "SdZ_cGwb3TYt3KjZeTNWTXVYAA1l56aAqfzsFbbD6Yw"
+          "hash": "1J1Bk914ANvR0vc0YGc7HNGn2YqX-NTlZCPHbI54y1c"
         },
         "rsocket-client-ts!~RSocketReconnectPolicyInput#resume:member": {
           "kind": "PropertySignature",
@@ -1062,7 +1086,71 @@
           "parent": "rsocket-client-ts!~RSocketReconnectPolicyInput:interface",
           "optional": true,
           "abstract": false,
-          "hash": "w3cc9zq3K-3FH49L08CmbIxOAVyJNISnM-sRfAd2mEE"
+          "hash": "Li5lZaGd_nrEzsC4Vk2uaAMKWRmYKQtZttZanNdCrzU"
+        },
+        "rsocket-client-ts!~RSocketReconnectTiming:interface": {
+          "kind": "Interface",
+          "name": "RSocketReconnectTiming",
+          "parent": "",
+          "optional": false,
+          "abstract": false,
+          "hash": "pMQrOj8EwAB_hIq5Qk9KWUfFXs_NIakDXzVJiZ6iVkI"
+        },
+        "rsocket-client-ts!~RSocketReconnectTiming#growFactor:member": {
+          "kind": "PropertySignature",
+          "name": "growFactor",
+          "parent": "rsocket-client-ts!~RSocketReconnectTiming:interface",
+          "optional": true,
+          "abstract": false,
+          "hash": "NsvcS800bVGOuug2rkqDaXRnFXUknQsA0umCUWhvGko"
+        },
+        "rsocket-client-ts!~RSocketReconnectTiming#initialDelayMs:member": {
+          "kind": "PropertySignature",
+          "name": "initialDelayMs",
+          "parent": "rsocket-client-ts!~RSocketReconnectTiming:interface",
+          "optional": true,
+          "abstract": false,
+          "hash": "0qyR_Eovu240J-zgHarOalmEJefQ2uJNXFGk10ooEwo"
+        },
+        "rsocket-client-ts!~RSocketReconnectTiming#jitter:member": {
+          "kind": "PropertySignature",
+          "name": "jitter",
+          "parent": "rsocket-client-ts!~RSocketReconnectTiming:interface",
+          "optional": true,
+          "abstract": false,
+          "hash": "NvpYWvNAhAJ87DyuNbVGVqowKD6URAKMzDBXLTcOuWg"
+        },
+        "rsocket-client-ts!~RSocketReconnectTiming#maxAttempts:member": {
+          "kind": "PropertySignature",
+          "name": "maxAttempts",
+          "parent": "rsocket-client-ts!~RSocketReconnectTiming:interface",
+          "optional": true,
+          "abstract": false,
+          "hash": "WLA_J1ggSy0tKfphthbMWAxPTg5lWOFU9zWxX7HR8ag"
+        },
+        "rsocket-client-ts!~RSocketReconnectTiming#maxDelayMs:member": {
+          "kind": "PropertySignature",
+          "name": "maxDelayMs",
+          "parent": "rsocket-client-ts!~RSocketReconnectTiming:interface",
+          "optional": true,
+          "abstract": false,
+          "hash": "E5di12NMahZ_HeAhxvfLEBzwJA6ObyF-qSyOHsADv38"
+        },
+        "rsocket-client-ts!~RSocketReconnectTiming#minDelayMs:member": {
+          "kind": "PropertySignature",
+          "name": "minDelayMs",
+          "parent": "rsocket-client-ts!~RSocketReconnectTiming:interface",
+          "optional": true,
+          "abstract": false,
+          "hash": "c5p632mw_QnVP6aBwuSEDo2pnX8MHxh-U3Kt0a8v3Hs"
+        },
+        "rsocket-client-ts!~RSocketReconnectTiming#minUptimeMs:member": {
+          "kind": "PropertySignature",
+          "name": "minUptimeMs",
+          "parent": "rsocket-client-ts!~RSocketReconnectTiming:interface",
+          "optional": true,
+          "abstract": false,
+          "hash": "QwovoKWzza1YbjWm8OkQ7O8Wx1kez8f44HGaN5bxcyg"
         },
         "rsocket-client-ts!~RSocketRequestOptions:interface": {
           "kind": "Interface",
@@ -1118,7 +1206,7 @@
           "parent": "",
           "optional": false,
           "abstract": true,
-          "hash": "iEohNNmHVg7TBpPzGnU2qC2-z6xcmogHDc1kUJcHYXU"
+          "hash": "GHLGiTv4v97j3k8Rn5oJsk3v6KOPpYKl-oyvQ596WWc"
         },
         "rsocket-client-ts!~RSocketRouteController:constructor(1)": {
           "kind": "Constructor",
@@ -1126,7 +1214,15 @@
           "parent": "rsocket-client-ts!~RSocketRouteController:class",
           "optional": false,
           "abstract": false,
-          "hash": "sJg3QXdiYWDxBM8MoDoEVLd3hm6UyX0oynHeWC2VmNU"
+          "hash": "HRDxswTPYzFUF1mTN_Jey3tG6S4RUzb1WDQPsB82RBQ"
+        },
+        "rsocket-client-ts!~RSocketRouteController#kind:member": {
+          "kind": "Property",
+          "name": "kind",
+          "parent": "rsocket-client-ts!~RSocketRouteController:class",
+          "optional": false,
+          "abstract": false,
+          "hash": "vq_7NLY_EVKxdS9dpkJdg5GKGs7WjhqbYQa3igASQGE"
         },
         "rsocket-client-ts!~RSocketRouteController#log:member(1)": {
           "kind": "Method",
@@ -1136,6 +1232,14 @@
           "abstract": false,
           "hash": "_5taJv7aFtyG9lVWcRxcLueW3xWhwRlZfS4u_NbrkDk"
         },
+        "rsocket-client-ts!~RSocketRouteController#options:member": {
+          "kind": "Property",
+          "name": "options",
+          "parent": "rsocket-client-ts!~RSocketRouteController:class",
+          "optional": false,
+          "abstract": false,
+          "hash": "Se3B-WNeClfEt7IX3A9ARyFxBu8D5us5oSAiitar5pE"
+        },
         "rsocket-client-ts!~RSocketRouteController#route:member": {
           "kind": "Property",
           "name": "route",
@@ -1143,6 +1247,30 @@
           "optional": false,
           "abstract": true,
           "hash": "ROo8seVCK8-zFSDO94dq5K4VH45qAr2nRtQR3TTCGwQ"
+        },
+        "rsocket-client-ts!~RSocketSessionOptions:interface": {
+          "kind": "Interface",
+          "name": "RSocketSessionOptions",
+          "parent": "",
+          "optional": false,
+          "abstract": false,
+          "hash": "fEYiG2iN_yfBPmB75zTb4wx4ociZuzT9iDs-O9Ms11U"
+        },
+        "rsocket-client-ts!~RSocketSessionOptions#connectionClose:member": {
+          "kind": "PropertySignature",
+          "name": "connectionClose",
+          "parent": "rsocket-client-ts!~RSocketSessionOptions:interface",
+          "optional": true,
+          "abstract": false,
+          "hash": "EQUdOQjggVdIa_HWk6ZMAH8SO6Z1dMQtkCSy0QH-UL4"
+        },
+        "rsocket-client-ts!~RSocketSessionOptions#transportClock:member": {
+          "kind": "PropertySignature",
+          "name": "transportClock",
+          "parent": "rsocket-client-ts!~RSocketSessionOptions:interface",
+          "optional": true,
+          "abstract": false,
+          "hash": "V7vDY64B_-aCarth8MP_Hd7V_rdMddUZ11tYCMNkOMI"
         },
         "rsocket-client-ts!~RSocketSetupOptions:interface": {
           "kind": "Interface",
@@ -1214,7 +1342,7 @@
           "parent": "",
           "optional": false,
           "abstract": false,
-          "hash": "tIV2aYPeep1tCOwY0-lpunqAXlONgcgYRj-p6QL11EU"
+          "hash": "-AxdcMq1hH-PYsq6DL6CRI8cG86C3ZdIu2FavKarp3s"
         },
         "rsocket-client-ts!~RSocketTcpAddress:interface": {
           "kind": "Interface",
@@ -1494,7 +1622,7 @@
           "parent": "",
           "optional": false,
           "abstract": true,
-          "hash": "rPfrNg-DQS-1PCWh2lebZO52nG8tpRB-CsxdqA2CBrk"
+          "hash": "ztHuDImmuI7phJSVCCfgkJ_RgJVG3sqGdQK2Pu4Rffs"
         },
         "rsocket-client-ts!FireAndForgetController:constructor(1)": {
           "kind": "Constructor",
@@ -1504,21 +1632,13 @@
           "abstract": false,
           "hash": "NKpoDAoVgvaL_iE72pYYCz7leIJlpYYbCEGlOxpNwQE"
         },
-        "rsocket-client-ts!FireAndForgetController#data:member(1)": {
-          "kind": "Method",
-          "name": "data",
-          "parent": "rsocket-client-ts!FireAndForgetController:class",
-          "optional": false,
-          "abstract": false,
-          "hash": "8FkPXk4eGquJpkGljICfg87fxPQGdyXRFoRcAeBejX0"
-        },
         "rsocket-client-ts!RequestChannelController:class": {
           "kind": "Class",
           "name": "RequestChannelController",
           "parent": "",
           "optional": false,
           "abstract": true,
-          "hash": "KqTTKUCQn6KXBvRz2CfkvfQ9hAobJ19trcEaGp6dUUw"
+          "hash": "LWFdjAURYFE2iTHFQBaVjTlQofssUA7sm2ob2SGcvUA"
         },
         "rsocket-client-ts!RequestChannelController:constructor(1)": {
           "kind": "Constructor",
@@ -1527,6 +1647,14 @@
           "optional": false,
           "abstract": false,
           "hash": "_SqcIqrYbQw_u3Kjv3hbo49ini_yJuNY2JMidPesqZQ"
+        },
+        "rsocket-client-ts!RequestChannelController#input:member(1)": {
+          "kind": "Method",
+          "name": "input",
+          "parent": "rsocket-client-ts!RequestChannelController:class",
+          "optional": false,
+          "abstract": false,
+          "hash": "iBQJ9bxWLi6MmqqhJlg4p-lxPfv_nNI3mflUjwAp0ZE"
         },
         "rsocket-client-ts!RequestChannelController#response:member(1)": {
           "kind": "Method",
@@ -1542,7 +1670,7 @@
           "parent": "",
           "optional": false,
           "abstract": true,
-          "hash": "RNeFAh4AC7B3UFAUl6Od-NZbNHToxE2OEBOXN-fERBg"
+          "hash": "kvsq7xOnHrMYBOt12GO95RHFE17dk8xcu06k6Ec0OIw"
         },
         "rsocket-client-ts!RequestResponseController:constructor(1)": {
           "kind": "Constructor",
@@ -1551,14 +1679,6 @@
           "optional": false,
           "abstract": false,
           "hash": "NKpoDAoVgvaL_iE72pYYCz7leIJlpYYbCEGlOxpNwQE"
-        },
-        "rsocket-client-ts!RequestResponseController#data:member(1)": {
-          "kind": "Method",
-          "name": "data",
-          "parent": "rsocket-client-ts!RequestResponseController:class",
-          "optional": false,
-          "abstract": false,
-          "hash": "8FkPXk4eGquJpkGljICfg87fxPQGdyXRFoRcAeBejX0"
         },
         "rsocket-client-ts!RequestResponseController#response:member(1)": {
           "kind": "Method",
@@ -1574,7 +1694,7 @@
           "parent": "",
           "optional": false,
           "abstract": true,
-          "hash": "6avCOIfrsoABPPkGRAvOFaJNUvUhQJj2E7DxJF_HBZ4"
+          "hash": "M8ejTCqeEIcLSsxhWBFLsXUgJwgIJSO6lSSwgSXSRWo"
         },
         "rsocket-client-ts!RequestStreamController:constructor(1)": {
           "kind": "Constructor",
@@ -1583,14 +1703,6 @@
           "optional": false,
           "abstract": false,
           "hash": "_SqcIqrYbQw_u3Kjv3hbo49ini_yJuNY2JMidPesqZQ"
-        },
-        "rsocket-client-ts!RequestStreamController#data:member(1)": {
-          "kind": "Method",
-          "name": "data",
-          "parent": "rsocket-client-ts!RequestStreamController:class",
-          "optional": false,
-          "abstract": false,
-          "hash": "8FkPXk4eGquJpkGljICfg87fxPQGdyXRFoRcAeBejX0"
         },
         "rsocket-client-ts!RequestStreamController#response:member(1)": {
           "kind": "Method",
@@ -1623,6 +1735,14 @@
           "optional": false,
           "abstract": false,
           "hash": "XYSv7if4V6fyW3EVuAbeH5iw0XLS2KRCOPqfxXEELlc"
+        },
+        "rsocket-client-ts!RSocket#disconnect:member(1)": {
+          "kind": "Method",
+          "name": "disconnect",
+          "parent": "rsocket-client-ts!RSocket:class",
+          "optional": false,
+          "abstract": false,
+          "hash": "VnN3DjZTRySD0ePI0GpAsB6QUvhlWDnA0koa0nHakWU"
         },
         "rsocket-client-ts!RSocket#fireAndForget:member(1)": {
           "kind": "Method",
