@@ -63,18 +63,20 @@ const webtransport = new RSocket({
 class FindController extends RequestResponseController<Data, string> {
     protected readonly route = "find";
 
-    /** Verifies that controller subclasses see extension points, not dispatch internals. */
+    /** Verifies the typed controller hooks and private dispatch internals. */
     protected verifyControllerSurface(): void {
         void this.data({id: 1});
         void this.response({data: "value"} as never);
-        // @ts-expect-error Interaction kind is internal processor state.
-        void this.kind;
-        // @ts-expect-error Payload assembly is internal processor state.
-        void this.payload;
+        const kind: "requestResponse" = this.kind;
+        void kind;
+        void this.payload({id: 1}).metadata;
+        // @ts-expect-error The payload hook accepts the declared request type.
+        void this.payload("invalid");
         // @ts-expect-error Decoder wiring is internal processor state.
         void this.decode;
-        // @ts-expect-error Request options are constructor input, not a subclass hook.
-        void this.options;
+        void this.options?.timeout;
+        // @ts-expect-error Request options are read-only.
+        this.options = {};
         // @ts-expect-error Normalized logging state is private.
         void this.logging;
         // @ts-expect-error Route assembly is private.
@@ -95,13 +97,25 @@ class StreamController extends RequestStreamController<Data, string> {
 class ChannelController extends RequestChannelController<Data, string> {
     protected readonly route = "channel";
 
-    /** Verifies the channel subclass has no single-request or dispatch hooks. */
+    /** Verifies the channel-specific input hook. */
     protected verifyControllerSurface(): void {
         void this.response({data: "value"} as never);
-        // @ts-expect-error Channel payload routing belongs to the processor.
-        void this.input;
+        void this.input([{id: 1}]);
+        // @ts-expect-error Channel inputs must match the declared item type.
+        void this.input(["invalid"]);
         // @ts-expect-error Request-channel has no single-request data hook.
         void this.data;
+    }
+}
+
+/** A channel may combine routing metadata with the first item of a lazy stream. */
+class RoutedChannel extends ChannelController {
+    override async *input(source: AsyncIterable<Data>) {
+        let first = true;
+        for await (const item of source) {
+            yield first ? {data: item, metadata: textMetadataMimeType.toMetadata(this.route)} : item;
+            first = false;
+        }
     }
 }
 
@@ -163,6 +177,8 @@ const controllerResponse: Mono<string> = websocket.process(FindController, {id: 
 const controllerFire: Mono<void> = websocket.process(FireController, {id: 1});
 const controllerStream: Flux<string> = websocket.process(StreamController, {id: 1});
 const controllerChannel: Flux<string> = websocket.process(ChannelController, [{id: 1}]);
+declare const source: AsyncIterable<Data>;
+const routedChannel: Flux<string> = websocket.process(RoutedChannel, source);
 tcp.connect();
 webtransport.media(Uint8Array.of(1));
 
@@ -182,6 +198,7 @@ websocket.process(ChannelController, ["invalid"]);
 type SocketMethods = keyof typeof websocket;
 type ExpectedSocketMethods =
     | "connect"
+    | "disconnect"
     | "metadataPush"
     | "media"
     | "metadataUpdate"
@@ -195,7 +212,7 @@ const socketSurface: Assert<Equal<SocketMethods, ExpectedSocketMethods>> = true;
 type Connected = NonNullable<Awaited<ReturnType<ReturnType<typeof websocket.connect>["block"]>>>;
 type ExpectedConnectedMethods = Exclude<ExpectedSocketMethods, "connect"> | "disconnect";
 const connectedSurface: Assert<Equal<keyof Connected, ExpectedConnectedMethods>> = true;
-const controllerSurface: Assert<Equal<keyof FindController, "log">> = true;
+const controllerSurface: Assert<Equal<keyof FindController, "log" | "options" | "kind">> = true;
 void socketSurface;
 void connectedSurface;
 void controllerSurface;
@@ -209,6 +226,7 @@ void controllerResponse;
 void controllerFire;
 void controllerStream;
 void controllerChannel;
+void routedChannel;
 void invalidResponse;
 void RSocketSubclassProbe;
 void (0 as unknown as ForbiddenClientExports);

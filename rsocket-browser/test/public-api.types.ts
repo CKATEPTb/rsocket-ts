@@ -121,6 +121,7 @@ socket.connect().map((connected) => {
 type SocketMethods = keyof typeof socket;
 type ExpectedSocketMethods =
   | "connect"
+  | "disconnect"
   | "metadataPush"
   | "media"
   | "metadataUpdate"
@@ -134,7 +135,7 @@ const socketSurface: Assert<Equal<SocketMethods, ExpectedSocketMethods>> = true;
 type Connected = NonNullable<Awaited<ReturnType<ReturnType<typeof socket.connect>["block"]>>>;
 type ExpectedConnectedMethods = Exclude<ExpectedSocketMethods, "connect"> | "disconnect";
 const connectedSurface: Assert<Equal<keyof Connected, ExpectedConnectedMethods>> = true;
-const controllerSurface: Assert<Equal<keyof TypedController, "log">> = true;
+const controllerSurface: Assert<Equal<keyof TypedController, "kind" | "options" | "log">> = true;
 void socketSurface;
 void connectedSurface;
 void controllerSurface;
