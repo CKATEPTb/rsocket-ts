@@ -53,6 +53,6 @@
     "README.md"
   ],
   "dependencies": {
-    "bebyte": "^3.0.0"
+    "bebyte": "^3.0.1"
   }
 }

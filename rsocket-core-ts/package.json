@@ -26,7 +26,7 @@
     "build": "node ../.github/scripts/clean-workspace-dist.mjs && vite build && tsc -p tsconfig.build.json --emitDeclarationOnly && node ../.github/scripts/rewrite-workspace-dts-aliases.mjs"
   },
   "dependencies": {
-    "reactor-core-ts": "^3.2.4",
+    "reactor-core-ts": "^3.3.0",
     "rsocket-frames-ts": "^3.0.0"
   },
   "devDependencies": {
