@@ -116,7 +116,8 @@ export class RequestChannelOutbound implements OutboundChannel {
         private readonly metadataMimeType: MimeType<any>,
         private readonly startRequest: ChannelRequestStarter,
         private readonly onComplete: () => void,
-        private readonly onError: (error: unknown, requestStarted: boolean) => void
+        private readonly onError: (error: unknown, requestStarted: boolean) => void,
+        private readonly prefetch = true
     ) {
     }
 
@@ -226,9 +227,9 @@ export class RequestChannelOutbound implements OutboundChannel {
                 );
                 if (this.aborted) return;
 
-                // One bounded look-ahead lets terminal completion pass without
-                // consuming another wire credit; a value still waits for demand.
-                if (this.demand <= 0) pending = readChannelInput(iterator);
+                // Finite sources can signal completion without another wire credit.
+                // For live queues, next() may commit a command to the next credit.
+                if (this.prefetch && this.demand <= 0) pending = readChannelInput(iterator);
             }
         } catch (error) {
             if (this.aborted) return;
