@@ -27,6 +27,7 @@ import {
     MAX_REQUEST_N,
     nextRSocketStreamId,
     observeAbort,
+    outboundFrameLength,
     readFrameStreamId,
     readFrameTypeAndFlags,
     readKeepalivePosition,
@@ -42,6 +43,8 @@ import {
     type PayloadFragmentMap,
     type RSocketPayloadFrame,
     type RSocketPayloadInput,
+    RSocketError,
+    type RSocketTimerHandle,
     type RSocketTransportConnection
 } from "rsocket-core-ts";
 import {
@@ -124,7 +127,7 @@ interface ResumeHandshakeWaiter {
     /** Fails the current physical Resume attempt without terminating logical streams. */
     readonly reject: (error: unknown) => void;
     /** Optional handshake response timeout. */
-    timeout?: ReturnType<typeof setTimeout>;
+    timeout?: RSocketTimerHandle;
     /** Idempotent abort-listener cleanup. */
     abortCleanup?: () => void;
 }
@@ -150,8 +153,9 @@ const EMPTY_TRANSPORT_OPEN_OPTIONS: RSocketTransportOpenOptions = Object.freeze(
 const EMPTY_BYTES = new Uint8Array(0);
 /** Reusable empty KEEPALIVE payload sent by requester heartbeats. */
 const EMPTY_KEEPALIVE_PAYLOAD = KEEPALIVE_DATA_MIME_TYPE.toPayload(EMPTY_BYTES);
-/** Defensive cap for unacknowledged requester bytes retained by protocol Resume. */
-const DEFAULT_RESUME_BUFFER_BYTES = 16 * 1024 * 1024;
+/** Unsent work cannot be evicted without losing stream state. */
+const MAX_PENDING_FRAME_BYTES = 2 * 1024 * 1024;
+const MAX_PENDING_FRAMES = 4_096;
 /** MIME overrides keeping application content raw until stream-aware dispatch. */
 const APPLICATION_MIME_OVERRIDES = Object.freeze({
     metadataMimeType: KEEPALIVE_DATA_MIME_TYPE,
@@ -166,6 +170,8 @@ const APPLICATION_MIME_OVERRIDES = Object.freeze({
  */
 export class RSocketClient<D = unknown, M = unknown> {
     private readonly streams = new Map<number, StreamController>();
+    /** Channels awaiting their first item have no stream ID and must never send CANCEL. */
+    private openingChannels: Set<StreamController> | undefined;
     private readonly fragments: PayloadFragmentMap = new Map();
     private readonly ignoredPayloadFragments = new IgnoredPayloadFragments();
     private nextStreamId = 1;
@@ -175,6 +181,9 @@ export class RSocketClient<D = unknown, M = unknown> {
     /** Position/replay state allocated only for resumable logical sessions. */
     private readonly replayBuffer: RSocketReplayBuffer | undefined;
     private pendingFrames: Frame[] | undefined;
+    private pendingFrameBytes = 0;
+    /** A synchronous write callback can cancel a stream in the unsent part of a Resume flush. */
+    private pendingFlush: {frames: Frame[]; next: number} | undefined;
     private pendingIncomingFrames: Uint8Array[] | undefined;
     private resumeHandshake: ResumeHandshakeWaiter | undefined;
     private writableWaiters: Set<WritableWaiter> | undefined;
@@ -184,8 +193,8 @@ export class RSocketClient<D = unknown, M = unknown> {
     private terminated = false;
     private gracefulCloseError: unknown;
     private closeError: unknown;
-    private keepAliveTimer: ReturnType<typeof setInterval> | undefined;
-    private readonly lifetime = new RSocketInactivityTimer();
+    private keepAliveTimer: RSocketTimerHandle | undefined;
+    private readonly lifetime: RSocketInactivityTimer;
     private leaseRemaining = 0;
     private leaseExpiresAt = 0;
     private closeListeners: Set<CloseListener> | undefined;
@@ -194,11 +203,17 @@ export class RSocketClient<D = unknown, M = unknown> {
     private readonly sendOutboundFrame = (frame: Frame, bytes: Uint8Array): void => {
         this.sendSerializedFrame(frame, bytes);
     };
+    /** A write can synchronously cancel its stream before the next fragment is emitted. */
+    private readonly sendStreamFrame = (frame: Frame, bytes: Uint8Array): void => {
+        if (frame.type === FrameType.PAYLOAD && !this.streams.has(frame.header.streamId)) return;
+        this.sendSerializedFrame(frame, bytes);
+    };
     /** Internal protocol surface supplied to stream controllers without widening this class's API. */
     private readonly streamSession: StreamSession = {
         sendFrame: (frame) => this.sendFrame(frame),
         sendRequestFrame: (frame) => this.sendRequestFrame(frame),
-        unregisterStream: (streamId) => this.unregisterStream(streamId),
+        unregisterStream: (streamId, cancel) => this.unregisterStream(streamId, cancel),
+        unregisterOpeningChannel: (channel) => this.openingChannels?.delete(channel),
         protocolError: (error) => this.protocolError(error),
         waitUntilWritable: (abortSignal) => this.waitUntilWritable(abortSignal)
     };
@@ -215,12 +230,10 @@ export class RSocketClient<D = unknown, M = unknown> {
         private readonly options: NormalizedClientOptions<D, M>
     ) {
         this.connection = connection;
+        this.lifetime = new RSocketInactivityTimer(options.transportClock);
         this.replayBuffer = options.setup.resumeToken === undefined
             ? undefined
-            : new RSocketReplayBuffer({
-                maxBytes: DEFAULT_RESUME_BUFFER_BYTES,
-                retainFrames: options.activityListener !== undefined
-            });
+            : new RSocketReplayBuffer({retainFrames: options.activityListener !== undefined});
         this.setupAccepted = false;
         this.attachConnection();
         if (options.activityListener !== undefined) this.onActivity(options.activityListener);
@@ -272,6 +285,10 @@ export class RSocketClient<D = unknown, M = unknown> {
 
         try {
             await connection.opened.block();
+            // A pending-frame overflow or TTL expiry can retire the session during open.
+            if (!client.isSuspended) {
+                throw new RSocketProtocolError("RSocket logical session is no longer resumable");
+            }
             const frame = new ResumeFrame(
                 token,
                 state.serverPosition,
@@ -283,10 +300,6 @@ export class RSocketClient<D = unknown, M = unknown> {
             sendHandshakeFrame(connection, normalized, frame);
 
             const response = await responsePromise;
-            if (response.lastReceivedClientPosition > state.clientPosition) {
-                throw new RSocketProtocolError("RSocket Resume responder acknowledged an impossible client position");
-            }
-
             client.resumeWith(connection, response.lastReceivedClientPosition);
             return client;
         } catch (error) {
@@ -416,7 +429,7 @@ export class RSocketClient<D = unknown, M = unknown> {
         return Mono.create<RSocketPayloadFrame<D, M>>((sink) => {
             let streamId: number | undefined;
             let controller: MonoRequestController<D, M> | undefined;
-            let timeout: ReturnType<typeof setTimeout> | undefined;
+            let timeout: RSocketTimerHandle | undefined;
             try {
                 this.assertCanStartRequest();
                 const timeoutMs = requestTimeoutMs(options);
@@ -429,12 +442,12 @@ export class RSocketClient<D = unknown, M = unknown> {
                         ? sink
                         : {
                             success: (value) => {
-                                if (timeout !== undefined) clearTimeout(timeout);
+                                if (timeout !== undefined) this.options.transportClock.clearTimeout(timeout);
                                 timeout = undefined;
                                 sink.success(value);
                             },
                             error: (error) => {
-                                if (timeout !== undefined) clearTimeout(timeout);
+                                if (timeout !== undefined) this.options.transportClock.clearTimeout(timeout);
                                 timeout = undefined;
                                 sink.error(error);
                             }
@@ -442,20 +455,16 @@ export class RSocketClient<D = unknown, M = unknown> {
                 );
                 this.streams.set(streamId, controller);
                 if (timeoutMs !== undefined) {
-                    timeout = setTimeout(() => {
+                    timeout = this.options.transportClock.setTimeout(() => {
                         if (streamId === undefined || controller === undefined || this.streams.get(streamId) !== controller) return;
+                        this.unregisterStream(streamId, true);
                         controller.fail(new RSocketConnectionError(`RSocket request-response timed out after ${timeoutMs}ms`));
-                        try {
-                            this.sendFrame(new CancelFrame(streamId));
-                        } catch {
-                            // The timeout has already failed the Mono; a closed socket cannot observe CANCEL.
-                        }
                     }, timeoutMs);
                     unrefTimer(timeout);
                 }
                 this.sendRequestFrame(new RequestResponseFrame(streamId, FrameFlag.NONE, encoded.metadata, encoded.payload));
             } catch (error) {
-                if (timeout !== undefined) clearTimeout(timeout);
+                if (timeout !== undefined) this.options.transportClock.clearTimeout(timeout);
                 timeout = undefined;
                 if (streamId !== undefined) {
                     this.streams.delete(streamId);
@@ -465,14 +474,9 @@ export class RSocketClient<D = unknown, M = unknown> {
             }
 
             sink.onCancel(() => {
-                if (timeout !== undefined) clearTimeout(timeout);
+                if (timeout !== undefined) this.options.transportClock.clearTimeout(timeout);
                 timeout = undefined;
-                if (streamId === undefined || !this.streams.delete(streamId)) return;
-                try {
-                    this.sendFrame(new CancelFrame(streamId));
-                } catch {
-                    // The stream is already locally cancelled; a closed socket cannot observe CANCEL.
-                }
+                if (streamId !== undefined) this.unregisterStream(streamId, true);
             });
         });
     }
@@ -545,9 +549,11 @@ export class RSocketClient<D = unknown, M = unknown> {
                     ));
                 }),
                 () => subscription.markOutboundComplete(),
-                (error, requestStarted) => subscription.failOutbound(error, requestStarted)
+                (error, requestStarted) => subscription.failOutbound(error, requestStarted),
+                options.channelPrefetch
             );
             subscription.attachOutbound(outbound);
+            (this.openingChannels ??= new Set()).add(subscription);
             outbound.start();
         });
     }
@@ -572,13 +578,23 @@ export class RSocketClient<D = unknown, M = unknown> {
      * Serializes and writes one frame to the active transport immediately.
      */
     private sendFrame(frame: Frame): void {
+        const flush = this.pendingFlush;
+        if (flush !== undefined && frame.type === FrameType.CANCEL &&
+            this.dropPendingStream(flush.frames, flush.next, frame.header.streamId)) return;
         if (this.suspended) {
             this.queueFrame(frame);
             return;
         }
         if (this.terminated) throw connectionClosedError(this.closeError);
 
-        emitSerializedOutboundFrames(frame, this.options.maxFrameLength, this.sendOutboundFrame);
+        this.writeFrame(frame);
+    }
+
+    /** Fire-and-forget and its queued continuation fragments have no stream controller. */
+    private writeFrame(frame: Frame): void {
+        const emit = frame.header.streamId !== 0 && this.streams.has(frame.header.streamId)
+            ? this.sendStreamFrame : this.sendOutboundFrame;
+        emitSerializedOutboundFrames(frame, this.options.maxFrameLength, emit);
     }
 
     /**
@@ -652,11 +668,19 @@ export class RSocketClient<D = unknown, M = unknown> {
     /**
      * Removes a stream and any payload fragments associated with it.
      */
-    private unregisterStream(streamId: number): void {
-        this.streams.delete(streamId);
+    private unregisterStream(streamId: number, cancel = false): void {
+        if (!this.streams.delete(streamId)) return;
         this.fragments.delete(streamId);
         this.ignoredPayloadFragments.delete(streamId);
-        if (this.streams.size === 0 && this.gracefulCloseError !== undefined) {
+        // A requester terminates a cancelled stream on sending CANCEL, before closing the transport.
+        if (cancel) {
+            try {
+                this.sendFrame(new CancelFrame(streamId));
+            } catch {
+                // A lost transport can no longer observe cancellation.
+            }
+        }
+        if (this.streams.size === 0 && this.gracefulCloseError !== undefined && this.options.connectionClose !== "terminate") {
             const error = this.gracefulCloseError;
             this.gracefulCloseError = undefined;
             this.terminateSession(error, true, false, "RSocket connection closed");
@@ -711,6 +735,7 @@ export class RSocketClient<D = unknown, M = unknown> {
         this.assertCanStartRequest();
         const streamId = this.allocateStreamId();
         subscription.assignStreamId(streamId);
+        this.openingChannels?.delete(subscription);
         this.streams.set(streamId, subscription);
         try {
             subscription.markRequestStarted();
@@ -812,7 +837,7 @@ export class RSocketClient<D = unknown, M = unknown> {
         this.lifetime.touch();
         this.lifetime.start(this.options.setup.lifetimeMs, () => this.checkLifetime());
 
-        this.keepAliveTimer = setInterval(() => {
+        this.keepAliveTimer = this.options.transportClock.setInterval(() => {
             if (this.closed) return;
             try {
                 this.sendFrame(new KeepaliveFrame(KeepaliveFlag.RESPOND, this.serverPosition, EMPTY_KEEPALIVE_PAYLOAD));
@@ -844,6 +869,9 @@ export class RSocketClient<D = unknown, M = unknown> {
         try {
             const replayBuffer = this.replayBuffer;
             if (replayBuffer === undefined) throw new RSocketProtocolError("RSocket session has no replay buffer");
+            if (peerPosition > this.clientPosition) {
+                throw new RSocketProtocolError("RSocket Resume responder acknowledged an impossible client position");
+            }
             replayBuffer.replayFrom(
                 peerPosition,
                 this.clientPosition,
@@ -858,7 +886,20 @@ export class RSocketClient<D = unknown, M = unknown> {
             this.startKeepAlive();
             this.resolveWritableWaiters();
         } catch (error) {
-            this.loseTransport(error, true);
+            if (this.suspended && !this.closed && error instanceof RSocketProtocolError) {
+                // RESUME_OK accepted the session, but we cannot replay from this position.
+                // Only a server sends REJECTED_RESUME. End this session without queuing an ERROR.
+                try {
+                    sendHandshakeFrame(connection, this.options, new ErrorFrame(
+                        0, FrameErrorCode.CONNECTION_ERROR, errorPayload("Invalid RESUME_OK position")
+                    ));
+                } catch {
+                    // Preserve the original replay error even if the transport has already failed.
+                }
+                this.terminateSession(error, false);
+            } else {
+                this.loseTransport(error, true);
+            }
             throw error;
         }
     }
@@ -875,22 +916,44 @@ export class RSocketClient<D = unknown, M = unknown> {
     /** Flushes stream frames queued while the logical session was suspended. */
     private flushPendingFrames(): void {
         const frames = this.pendingFrames;
-        if (frames === undefined || frames.length === 0) {
-            this.pendingFrames = undefined;
-            return;
-        }
-
         this.pendingFrames = undefined;
-        for (let index = 0; index < frames.length; index += 1) {
-            this.sendFrame(frames[index] as Frame);
-            if (!this.suspended) continue;
-
-            const pending = this.pendingFrames ??= [];
-            for (let remaining = index + 1; remaining < frames.length; remaining += 1) {
-                pending.push(frames[remaining] as Frame);
+        this.pendingFrameBytes = 0;
+        if (frames === undefined) return;
+        const flush = this.pendingFlush = {frames, next: 0};
+        try {
+            while (flush.next < frames.length) {
+                const frame = frames[flush.next++] as Frame;
+                this.writeFrame(frame);
+                if (!this.suspended) continue;
+                throw connectionClosedError(this.closeError);
             }
-            throw connectionClosedError(this.closeError);
+        } finally {
+            this.pendingFlush = undefined;
+            if (this.suspended) {
+                for (; flush.next < frames.length; flush.next += 1) this.queueFrame(frames[flush.next] as Frame);
+            }
         }
+    }
+
+    /** Remove unsent work. The peer needs no CANCEL if the opening request was also removed. */
+    private dropPendingStream(frames: Frame[], start: number, streamId: number): boolean {
+        let retained = start;
+        let removedUnsentRequest = false;
+        for (let index = start; index < frames.length; index += 1) {
+            const pending = frames[index] as Frame;
+            if (pending.header.streamId !== streamId) {
+                frames[retained++] = pending;
+                continue;
+            }
+            if (frames === this.pendingFrames) this.pendingFrameBytes -= pendingFrameLength(pending);
+            if (isInitialRequestFrame(pending.type)) removedUnsentRequest = true;
+        }
+        frames.length = retained;
+        // This opening frame never reached the wire. The peer still expects this odd ID.
+        if (removedUnsentRequest && this.nextStreamId === nextRSocketStreamId(streamId, 1)) {
+            this.nextStreamId = streamId;
+        }
+        return removedUnsentRequest;
     }
 
     /**
@@ -905,24 +968,8 @@ export class RSocketClient<D = unknown, M = unknown> {
         const frames = this.pendingFrames ??= [];
         const streamId = frame.header.streamId;
 
-        if (frame.type === FrameType.CANCEL) {
-            let retained = 0;
-            let removedUnsentRequest = false;
-            for (let index = 0; index < frames.length; index += 1) {
-                const pending = frames[index] as Frame;
-                if (pending.header.streamId !== streamId) {
-                    frames[retained] = pending;
-                    retained += 1;
-                } else if (isInitialRequestFrame(pending.type)) {
-                    removedUnsentRequest = true;
-                }
-            }
-            frames.length = retained;
-            if (removedUnsentRequest) {
-                if (retained === 0) this.pendingFrames = undefined;
-                return;
-            }
-            frames.push(frame);
+        if (frame.type === FrameType.CANCEL && this.dropPendingStream(frames, 0, streamId)) {
+            if (frames.length === 0) this.pendingFrames = undefined;
             return;
         }
 
@@ -935,14 +982,20 @@ export class RSocketClient<D = unknown, M = unknown> {
 
                 const request = (pending as RequestNFrame).request + (frame as RequestNFrame).request;
                 frames[index] = new RequestNFrame(streamId, Math.min(MAX_REQUEST_N, request));
-                if (request > MAX_REQUEST_N) {
-                    frames.push(new RequestNFrame(streamId, request - MAX_REQUEST_N));
-                }
-                return;
+                if (request <= MAX_REQUEST_N) return;
+                frame = new RequestNFrame(streamId, request - MAX_REQUEST_N);
+                break;
             }
         }
 
+        const bytes = pendingFrameLength(frame);
+        if (frames.length >= MAX_PENDING_FRAMES || this.pendingFrameBytes + bytes > MAX_PENDING_FRAME_BYTES) {
+            const error = new RSocketConnectionError("RSocket pending-frame capacity exceeded; connection must be restored");
+            this.terminateSession(error, true);
+            throw error;
+        }
         frames.push(frame);
+        this.pendingFrameBytes += bytes;
     }
 
     /** Dispatches frames that arrived immediately after RESUME_OK without losing order. */
@@ -1020,7 +1073,11 @@ export class RSocketClient<D = unknown, M = unknown> {
             try {
                 this.resolveResumeHandshake(decodeResumeOkFrame(bytes, this.options));
             } catch (error) {
-                this.failResumeAttempt(this.connection, error, true);
+                if (error instanceof RSocketError && error.code === FrameErrorCode.REJECTED_RESUME) {
+                    this.terminateSession(error, true);
+                } else {
+                    this.failResumeAttempt(this.connection, error, true);
+                }
             }
             return;
         }
@@ -1218,12 +1275,8 @@ export class RSocketClient<D = unknown, M = unknown> {
             if (payload === undefined) return;
             stream.handlePayload(payload);
         } catch (error) {
+            this.unregisterStream(streamId, true);
             stream.fail(error);
-            try {
-                this.sendFrame(new CancelFrame(streamId));
-            } catch {
-                // The affected stream is already failed locally; transport cleanup owns write failures.
-            }
         }
     }
 
@@ -1251,13 +1304,37 @@ export class RSocketClient<D = unknown, M = unknown> {
         stream?.handleError(frame);
     }
 
-    /** Stops new requests and waits for active streams after CONNECTION_CLOSE. */
-    private beginGracefulClose(error: unknown): void {
+    /** CONNECTION_CLOSE requires each open stream to finish or be cancelled before transport close. */
+    private beginGracefulClose(error: RSocketError): void {
         if (this.closed || this.gracefulCloseError !== undefined) return;
+        if (this.options.connectionClose === "terminate") {
+            const closed = Object.assign(new RSocketConnectionError("RSocket connection closed by responder", error), {
+                code: error.code,
+                streamId: error.streamId,
+                frame: error.frame
+            });
+            // Block new requests and prevent Resume even if a CANCEL write loses the transport.
+            this.gracefulCloseError = closed;
+            for (const [streamId, stream] of this.streams) {
+                this.unregisterStream(streamId, true);
+                failStream(stream, closed);
+            }
+            this.terminateSession(closed, true, false, "RSocket connection closed");
+            return;
+        }
         this.gracefulCloseError = error;
+        this.failOpeningChannels(error);
         if (this.streams.size !== 0) return;
         this.gracefulCloseError = undefined;
         this.terminateSession(error, true, false, "RSocket connection closed");
+    }
+
+    /** Abort pending first reads locally. No REQUEST_CHANNEL was sent for these subscriptions. */
+    private failOpeningChannels(error: unknown): void {
+        const channels = this.openingChannels;
+        if (channels === undefined) return;
+        this.openingChannels = undefined;
+        for (const channel of channels) failStream(channel, error);
     }
 
     /**
@@ -1326,7 +1403,9 @@ export class RSocketClient<D = unknown, M = unknown> {
     private loseTransport(error: unknown, closeSocket: boolean): void {
         if (this.closed) return;
         if (this.replayBuffer === undefined || this.gracefulCloseError !== undefined) {
-            this.terminateSession(error, closeSocket);
+            // A failed CANCEL write during shutdown must not replace the responder's close cause.
+            const reason = this.options.connectionClose === "terminate" ? this.gracefulCloseError ?? error : error;
+            this.terminateSession(reason, closeSocket);
             return;
         }
 
@@ -1361,17 +1440,13 @@ export class RSocketClient<D = unknown, M = unknown> {
         this.closeError = error;
         this.stopTransport();
 
-        for (const controller of this.streams.values()) {
-            try {
-                controller.fail(error);
-            } catch {
-                // User subscribers must not interrupt session cleanup.
-            }
-        }
+        this.failOpeningChannels(error);
+        for (const controller of this.streams.values()) failStream(controller, error);
         this.streams.clear();
         this.fragments.clear();
         this.ignoredPayloadFragments.clear();
         this.pendingFrames = undefined;
+        this.pendingFrameBytes = 0;
         this.pendingIncomingFrames = undefined;
         this.rejectWritableWaiters(error);
         this.replayBuffer?.clear();
@@ -1383,7 +1458,7 @@ export class RSocketClient<D = unknown, M = unknown> {
 
     /** Stops heartbeat timers and removes listeners from the current transport. */
     private stopTransport(): void {
-        if (this.keepAliveTimer !== undefined) clearInterval(this.keepAliveTimer);
+        if (this.keepAliveTimer !== undefined) this.options.transportClock.clearInterval(this.keepAliveTimer);
         this.keepAliveTimer = undefined;
         this.lifetime.stop();
         const binding = this.transportBinding;
@@ -1468,7 +1543,7 @@ export class RSocketClient<D = unknown, M = unknown> {
 
             const timeoutMs = this.options.connectTimeoutMs;
             if (this.resumeHandshake === waiter && timeoutMs !== undefined && timeoutMs > 0) {
-                waiter.timeout = setTimeout(() => this.failResumeAttempt(
+                waiter.timeout = this.options.transportClock.setTimeout(() => this.failResumeAttempt(
                     connection,
                     new RSocketConnectionError(`RSocket resume timed out after ${timeoutMs}ms`),
                     true
@@ -1509,7 +1584,7 @@ export class RSocketClient<D = unknown, M = unknown> {
         const waiter = this.resumeHandshake;
         if (waiter === undefined) return undefined;
         this.resumeHandshake = undefined;
-        if (waiter.timeout !== undefined) clearTimeout(waiter.timeout);
+        if (waiter.timeout !== undefined) this.options.transportClock.clearTimeout(waiter.timeout);
         waiter.abortCleanup?.();
         delete waiter.abortCleanup;
         return waiter;
@@ -1626,6 +1701,20 @@ export class RSocketClient<D = unknown, M = unknown> {
     }
 }
 
+/** User subscribers must not interrupt session cleanup. */
+function failStream(controller: StreamController, error: unknown): void {
+    try {
+        controller.fail(error);
+    } catch {
+        // Continue closing all remaining streams.
+    }
+}
+
+/** Counts queued bytes without copying large request and payload bodies. */
+function pendingFrameLength(frame: Frame): number {
+    return outboundFrameLength(frame) ?? frame.toUint8Array().byteLength;
+}
+
 /** Opens one physical transport and classifies synchronous factory failures. */
 function openTransport<D, M>(
     options: RSocketClientOptions<D, M>,
@@ -1633,9 +1722,11 @@ function openTransport<D, M>(
 ): RSocketTransportConnection {
     const timeoutMs = normalized.connectTimeoutMs;
     const abortSignal = options.abortSignal;
-    const openOptions: RSocketTransportOpenOptions = timeoutMs === undefined && abortSignal === undefined
+    const transportClock = options.transportClock;
+    const openOptions: RSocketTransportOpenOptions = timeoutMs === undefined && abortSignal === undefined && transportClock === undefined
         ? EMPTY_TRANSPORT_OPEN_OPTIONS
         : {
+            ...(transportClock === undefined ? {} : {transportClock}),
             ...(timeoutMs === undefined ? {} : {timeoutMs}),
             ...(abortSignal === undefined ? {} : {abortSignal})
         };

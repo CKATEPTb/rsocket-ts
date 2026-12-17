@@ -61,6 +61,33 @@ describe("RSocketControllerProcessor", () => {
         expect(response).toEqual({name: "Ada"});
     });
 
+    it("uses each decorator's payload, timeout and response hooks without changing the original controller", async () => {
+        const connection = new RecordingConnection();
+        const processor = new RSocketControllerProcessor(connection);
+        const controller = new UserController({timeout: 100});
+        expect(controller.kind).toBe("requestResponse");
+        for (const timeout of [20, 40]) {
+            const decorated = new Proxy(controller, {
+                get(target, key) {
+                    if (key === "options") return {...target.options, timeout};
+                    if (key === "payload") return (request: {id: number}) => ({
+                        ...Reflect.get(target, key).call(target, request),
+                        metadata: WellKnownMimeType.MESSAGE_RSOCKET_ROUTING.toMetadata([`read.${timeout}`])
+                    });
+                    if (key === "response") return () => ({name: String(timeout)});
+                    return Reflect.get(target, key);
+                }
+            });
+            expect(await processor.process(decorated, {id: 5}).block()).toEqual({name: String(timeout)});
+            expect(payloadRoutes(connection.payload)).toEqual([`read.${timeout}`]);
+            expect(payloadData(connection.payload)).toEqual({id: 5});
+            expect(connection.options?.timeout).toBe(timeout);
+        }
+        expect(await processor.process(controller, {id: 6}).block()).toEqual({name: "Ada"});
+        expect(payloadRoutes(connection.payload)).toEqual(["user.find"]);
+        expect(connection.options?.timeout).toBe(100);
+    });
+
     it("decodes request-stream values while preserving subscriber demand", () => {
         const connection = new RecordingConnection();
         const processor = new RSocketControllerProcessor(connection);
@@ -106,6 +133,34 @@ describe("RSocketControllerProcessor", () => {
 
         expect(synchronousInput(connection.channelInput)).toHaveLength(3);
         expect(iterations).toBe(2);
+    });
+
+    it("lets a channel route the first item lazily without a separate routing prefix", async () => {
+        class RoutedChannel extends ChannelController {
+            override async *input(source: AsyncIterable<number>) {
+                let first = true;
+                for await (const data of source) {
+                    yield first ? {data, metadata: WellKnownMimeType.MESSAGE_RSOCKET_ROUTING.toMetadata([this.route])} : data;
+                    first = false;
+                }
+            }
+        }
+        const connection = new RecordingConnection();
+        const processor = new RSocketControllerProcessor(connection);
+        let pulls = 0;
+        async function* source() {
+            yield ++pulls;
+            yield ++pulls;
+        }
+        processor.process(RoutedChannel, source());
+        expect(pulls).toBe(0);
+        const iterator = (connection.channelInput as AsyncIterable<unknown>)[Symbol.asyncIterator]();
+        const first = await iterator.next();
+        expect(pulls).toBe(1);
+        expect(payloadRoutes(first.value)).toEqual(["number.channel"]);
+        expect(payloadData(first.value)).toBe(1);
+        expect(await iterator.next()).toEqual({done: false, value: 2});
+        expect((await iterator.next()).done).toBe(true);
     });
 
     it("creates one controller instance per processor and class", async () => {

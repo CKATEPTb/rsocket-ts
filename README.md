@@ -102,5 +102,8 @@ TypeScript API with its published snapshot, and selects a SemVer increment:
 
 Affected dependants receive a patch release. Packages are then published with
 npm provenance in dependency order, and the workflow waits for each version to
-become available before publishing the next package. The repository needs an
-`NPM_TOKEN` Actions secret with publish access.
+become available before publishing the next package.
+
+All five packages use npm Trusted Publishing with GitHub Actions. Configure
+`CKATEPTb/rsocket-ts` and workflow `ci-cd.yml` for each package on npm, enable
+`npm publish`, and leave the environment name blank.

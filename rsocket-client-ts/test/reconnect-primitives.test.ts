@@ -35,6 +35,29 @@ describe("client reconnect policy", () => {
     expect(normalizeReconnectOptions({reconnect: false})).toEqual({enabled: false});
     expect(RECONNECT_MIN_UPTIME_MS).toBe(5_000);
   });
+
+  it("applies the requested retry sequence, caps growth and bounds jitter", () => {
+    const policy = normalizeReconnectOptions({reconnect: {
+      initialDelayMs: 50, minDelayMs: 1_000, growFactor: 2.2, maxDelayMs: 25_000, jitter: 0
+    }});
+    expect([1, 2, 3, 4, 100].map(attempt => reconnectDelay(attempt, policy)))
+      .toEqual([50, 1_000, 2_200, 4_840, 25_000]);
+    const random = vi.spyOn(Math, "random").mockReturnValueOnce(0).mockReturnValueOnce(1);
+    try {
+      const spread = {...policy, jitter: 0.2};
+      expect(reconnectDelay(2, spread)).toBe(800);
+      expect(reconnectDelay(2, spread)).toBe(1_200);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it("rejects invalid reconnect policy values before opening a transport", () => {
+    for (const reconnect of [
+      {initialDelayMs: -1}, {maxDelayMs: Infinity}, {minDelayMs: 0.5},
+      {growFactor: 0.9}, {minUptimeMs: NaN}, {maxAttempts: -1}, {jitter: 1.1}
+    ]) expect(() => normalizeReconnectOptions({reconnect})).toThrow(RangeError);
+  });
 });
 
 describe("client deferred readiness", () => {

@@ -2,18 +2,24 @@
 import type {Subscription} from "reactor-core-ts";
 import {describe, expect, it, vi} from "vitest";
 import {
+    FrameErrorCode,
     PayloadFlag,
     PayloadFrame,
-    RequestResponseFrame
+    RequestResponseFrame,
+    ResumeFrame,
+    ResumeOkFrame
 } from "rsocket-frames-ts";
 import type {RSocketPayloadFrame} from "rsocket-core-ts";
 import {
     capturedFrame,
+    clientOptions,
     connectClient,
     dataMimeType,
     tick
 } from "./client-test-helpers.js";
 import {FakeTransportConnection} from "./fake-transport.js";
+import {RSocketClient} from "@/client/index.js";
+import {RSocketResumeCoordinator} from "@/resume/index.js";
 import {RSocketFlux} from "@/stream/session.js";
 
 const REQUESTS = 5_000;
@@ -141,7 +147,7 @@ describe("client performance and retention", () => {
         }).replayBuffer;
         await client.fireAndForget({data: 1}).block();
 
-        expect(replay.maximumBytes).toBe(16 * 1024 * 1024);
+        expect(replay.maximumBytes).toBe(8 * 1024 * 1024);
         expect(replay.entries.length).toBeGreaterThan(0);
         expect(replay.retainedBytes).toBeGreaterThan(0);
 
@@ -152,20 +158,38 @@ describe("client performance and retention", () => {
         expect(transport.listenerCount).toBe(0);
     });
 
-    it("terminates instead of retrying a locally exhausted Resume buffer", async () => {
+    it("keeps a busy connection live and starts fresh SETUP when Resume needs evicted bytes", async () => {
+        const coordinator = new RSocketResumeCoordinator<RSocketClient>({reconnect: {resume: {ttl: 60_000}}});
         const transport = new FakeTransportConnection();
-        const client = await connectClient(transport, "bounded-resume");
-        const replay = (client as unknown as {
-            replayBuffer: {maximumBytes: number};
-        }).replayBuffer;
-        (replay as {maximumBytes: number}).maximumBytes = 6;
+        const client = await connectClient(transport, coordinator.token);
+        const pending = client.requestResponse({data: 1}).block().catch(error => error);
+        const data = "x".repeat(64 * 1024);
+        for (let i = 0; i < 130; i++) await client.fireAndForget({data}).block();
+        expect(client.isClosed).toBe(false);
+        transport.disconnect();
+        await tick();
+        expect(client.isSuspended).toBe(true);
+        coordinator.retain(client);
 
-        await expect(client.fireAndForget({data: 1}).block())
-            .rejects.toThrow("Resume replay buffer exceeded 6 bytes");
-
-        expect(client.isClosed).toBe(true);
+        const resume = new FakeTransportConnection();
+        const fresh = new FakeTransportConnection();
+        const replacement = coordinator.open(true, undefined, {
+            resume: (client, token) => RSocketClient.resume(clientOptions(resume, token), {client}),
+            connect: (token) => connectClient(fresh, token)
+        });
+        await tick();
+        const handshake = capturedFrame(resume.sent[0]) as ResumeFrame;
+        expect(handshake.firstAvailableClientPosition).toBeGreaterThan(0n);
+        resume.receive(new ResumeOkFrame(0n).toUint8Array());
+        const next = await replacement;
+        expect(await pending).toMatchObject({code: FrameErrorCode.REJECTED_RESUME, streamId: 0});
+        expect(resume.sent).toHaveLength(2);
+        expect(capturedFrame(resume.sent[1])).toMatchObject({
+            header: {streamId: 0}, code: FrameErrorCode.CONNECTION_ERROR
+        });
+        expect(fresh.sent).toHaveLength(1);
+        expect(next).not.toBe(client);
         expect(client.isSuspended).toBe(false);
-        expect(transport.listenerCount).toBe(0);
-        expect(transport.sent).toHaveLength(1);
+        next.close();
     });
 });

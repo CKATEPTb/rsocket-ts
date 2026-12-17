@@ -11,6 +11,7 @@ import {
     RSocketProtocolError
 } from "@/errors/index.js";
 import {DEFAULT_MAX_FRAME_LENGTH} from "@/protocol/constants.js";
+import type {RSocketTimerHandle, RSocketTransportClock} from "@/timers/index.js";
 import {
     readFrameStreamId,
     readFrameTypeAndFlags
@@ -236,7 +237,7 @@ export class ReactiveWebTransportConnection implements RSocketWebTransportConnec
     /** Waits for CONNECT and creates the requester-owned control bidi stream. */
     private async initialize(): Promise<void> {
         try {
-            await waitForReady(this.session, this.options.timeoutMs, this.options.abortSignal);
+            await waitForReady(this.session, this.options.timeoutMs, this.options.abortSignal, this.options.transportClock);
             if (this.closing) throw new RSocketConnectionError("WebTransport session closed during handshake");
             if (this.unreliableFireAndForget && this.session.reliability === "reliable-only") {
                 throw new RSocketConnectionError(
@@ -1018,15 +1019,16 @@ function outgoingDatagramLimit(session: RSocketWebTransportSession): number | un
 function waitForReady(
     session: RSocketWebTransportSession,
     timeoutMs: number | undefined,
-    signal: AbortSignal | undefined
+    signal: AbortSignal | undefined,
+    clock: RSocketTransportClock = globalThis
 ): Promise<void> {
     if (signal?.aborted) return Promise.reject(new RSocketConnectionError("WebTransport handshake aborted"));
     if (timeoutMs === undefined && signal === undefined) return Promise.resolve(session.ready);
     return new Promise<void>((resolve, reject) => {
         let settled = false;
-        let timer: ReturnType<typeof setTimeout> | undefined;
+        let timer: RSocketTimerHandle | undefined;
         const cleanup = (): void => {
-            if (timer !== undefined) clearTimeout(timer);
+            if (timer !== undefined) clock.clearTimeout(timer);
             signal?.removeEventListener("abort", abort);
         };
         const settle = (error?: unknown): void => {
@@ -1043,7 +1045,7 @@ function waitForReady(
                 settle(new RSocketConnectionError("WebTransport timeout must be a positive integer"));
                 return;
             }
-            timer = setTimeout(() => settle(new RSocketConnectionError(
+            timer = clock.setTimeout(() => settle(new RSocketConnectionError(
                 `WebTransport handshake timed out after ${timeoutMs}ms`
             )), timeoutMs);
         }

@@ -32,7 +32,7 @@ export function createWebTransport(options: RSocketWebTransportOptions): RSocket
     const url = normalizeWebTransportUrl(options.url);
     const factory = options.factory;
     const maxFrameLength = options.maxFrameLength ?? DEFAULT_MAX_FRAME_LENGTH;
-    return ({timeoutMs, abortSignal}) => {
+    return ({timeoutMs, abortSignal, transportClock}) => {
         let session;
         try {
             session = factory === undefined
@@ -48,6 +48,7 @@ export function createWebTransport(options: RSocketWebTransportOptions): RSocket
                     ? {}
                     : {unreliableFireAndForget: options.unreliableFireAndForget}),
                 ...(timeoutMs === undefined ? {} : {timeoutMs}),
+                ...(transportClock === undefined ? {} : {transportClock}),
                 ...(abortSignal === undefined ? {} : {abortSignal})
             });
         } catch (error) {

@@ -3,7 +3,7 @@
  * responses.
  */
 import {Flux, type Subscriber, type Subscription} from "reactor-core-ts";
-import {CancelFrame, ErrorFrame, type Frame, FrameErrorCode, PayloadFrame, RequestNFrame} from "rsocket-frames-ts";
+import {ErrorFrame, type Frame, FrameErrorCode, PayloadFrame, RequestNFrame} from "rsocket-frames-ts";
 import {
     addReactiveDemand,
     cancelSubscription,
@@ -68,8 +68,11 @@ export interface StreamSession {
     /** Sends an initial REQUEST frame while consuming one requester lease credit. */
     sendRequestFrame(frame: Frame): void;
 
-    /** Removes a stream controller and any stored fragments. */
-    unregisterStream(streamId: number): void;
+    /** Removes a stream and its fragments, optionally sending CANCEL before transport shutdown. */
+    unregisterStream(streamId: number, cancel?: boolean): void;
+
+    /** Releases a channel cancelled before the first outbound payload was ready. */
+    unregisterOpeningChannel(channel: StreamController): void;
 
     /** Closes the session because a protocol violation was detected. */
     protocolError(error: RSocketProtocolError): void;
@@ -522,14 +525,7 @@ export class RSocketStreamSubscription<D = unknown, M = unknown> implements Subs
         const outbound = this.outbound;
         this.outbound = undefined;
         outbound?.abort();
-        if (this.requestStarted) {
-            try {
-                this.session?.sendFrame(new CancelFrame(this.streamId));
-            } catch {
-                // The stream is already locally cancelled; a closed socket cannot observe CANCEL.
-            }
-        }
-        this.dispose();
+        this.dispose(this.requestStarted);
     }
 
     /**
@@ -714,13 +710,7 @@ export class RSocketStreamSubscription<D = unknown, M = unknown> implements Subs
 
     /** Terminates a malformed stream and cancels it when already known to the peer. */
     private failAndCancel(error: unknown): void {
-        if (this.requestStarted) {
-            try {
-                this.session?.sendFrame(new CancelFrame(this.streamId));
-            } catch {
-                // Local termination still has to notify the subscriber when the transport is unavailable.
-            }
-        }
+        if (this.requestStarted) this.session?.unregisterStream(this.streamId, true);
         this.fail(error);
     }
 
@@ -751,7 +741,7 @@ export class RSocketStreamSubscription<D = unknown, M = unknown> implements Subs
     /**
      * Removes this stream from the owning session.
      */
-    private dispose(): void {
+    private dispose(cancel = false): void {
         if (this.disposed) return;
         this.disposed = true;
         const session = this.session;
@@ -759,7 +749,8 @@ export class RSocketStreamSubscription<D = unknown, M = unknown> implements Subs
         this.startStream = undefined;
         this.outbound = undefined;
         this.subscriber = undefined;
-        if (this.assignedStreamId !== undefined) session?.unregisterStream(this.assignedStreamId);
+        if (this.assignedStreamId !== undefined) session?.unregisterStream(this.assignedStreamId, cancel);
+        else session?.unregisterOpeningChannel(this);
     }
 }
 

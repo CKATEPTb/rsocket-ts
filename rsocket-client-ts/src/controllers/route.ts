@@ -1,7 +1,7 @@
 /**
  * Route metadata helpers for route-based declarative controllers.
  */
-import {route, type RSocketPayloadInput} from "rsocket-core-ts";
+import {route, type RSocketPayload, type RSocketPayloadInput} from "rsocket-core-ts";
 import {prependChannelPayload} from "@/channel/input.js";
 import type {RSocketChannelInput} from "@/client/types.js";
 import type {RSocketControllerRoute} from "@/controllers/types.js";
@@ -9,7 +9,7 @@ import type {RSocketControllerRoute} from "@/controllers/types.js";
 /**
  * Cached builder for route-bearing payloads.
  */
-export type RSocketRoutePayloadFactory = (payload?: unknown) => RSocketPayloadInput;
+export type RSocketRoutePayloadFactory = (payload?: unknown) => RSocketPayload;
 
 /**
  * Cached builder for route-prefixed request-channel inputs.

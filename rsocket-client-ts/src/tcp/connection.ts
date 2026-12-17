@@ -3,7 +3,8 @@ import {createConnection, type Socket} from "node:net";
 import {
     DEFAULT_MAX_FRAME_LENGTH,
     ReactiveTcpTransportConnection,
-    RSocketConnectionError
+    RSocketConnectionError,
+    type RSocketTransportClock
 } from "rsocket-core-ts";
 import type {RSocketTransportFactory} from "@/client/types.js";
 import {openTcpSocket} from "@/tcp/events.js";
@@ -27,9 +28,10 @@ export class ReactiveTcpConnection extends ReactiveTcpTransportConnection<Socket
         socket: Socket,
         maxFrameLength: number,
         timeoutMs: number | undefined,
-        abortSignal?: AbortSignal
+        abortSignal?: AbortSignal,
+        transportClock?: RSocketTransportClock
     ) {
-        super(socket, maxFrameLength, openTcpSocket(socket, timeoutMs, abortSignal));
+        super(socket, maxFrameLength, openTcpSocket(socket, timeoutMs, abortSignal, transportClock));
     }
 }
 
@@ -38,11 +40,11 @@ export function createTcpTransport(options: RSocketTcpTransportOptions): RSocket
     const address = normalizeTcpAddress(options);
     const maxFrameLength = options.maxFrameLength ?? DEFAULT_MAX_FRAME_LENGTH;
     const socketFactory = options.socketFactory ?? ((target: RSocketTcpAddress) => createConnection(target));
-    return ({timeoutMs, abortSignal}) => {
+    return ({timeoutMs, abortSignal, transportClock}) => {
         let socket: Socket | undefined;
         try {
             socket = socketFactory(address);
-            return new ReactiveTcpConnection(socket, maxFrameLength, timeoutMs, abortSignal);
+            return new ReactiveTcpConnection(socket, maxFrameLength, timeoutMs, abortSignal, transportClock);
         } catch (error) {
             try {
                 socket?.destroy();

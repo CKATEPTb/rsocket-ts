@@ -1,7 +1,7 @@
 /** Public option shapes and hot-path normalization for `RSocket`. */
 import type {MimeType} from "rsocket-frames-ts";
 import type {RSocketPayloadInput} from "rsocket-core-ts";
-import type {RSocketClientConfiguration, RSocketRequestOptions} from "@/client/types.js";
+import type {RSocketClientConfiguration, RSocketRequestOptions, RSocketSessionOptions} from "@/client/types.js";
 import type {RSocketConnectionEventHandlers} from "@/reconnect/events.js";
 import type {RSocketReconnectOptionInput} from "@/reconnect/options.js";
 import type {RSocketLogOptions, RSocketLogSink} from "@/logging/types.js";
@@ -53,7 +53,7 @@ export interface RSocketWebTransportOptions {
 export type RSocketTransportOptions = RSocketWebSocketOptions | RSocketTcpOptions | RSocketWebTransportOptions;
 
 /** User-facing constructor options for the requester facade. */
-export interface RSocketOptions<D = unknown, M = unknown> extends RSocketReconnectOptionInput {
+export interface RSocketOptions<D = unknown, M = unknown> extends RSocketReconnectOptionInput, RSocketSessionOptions {
     /** WebSocket, WebTransport, or Node TCP transport used for SETUP and reconnect attempts. */
     readonly transport: RSocketTransportOptions;
     /** Optional socket-level diagnostics. */
@@ -111,6 +111,8 @@ export function toClientConfiguration<D, M>(
         : undefined;
     return {
         setup,
+        ...(options.transportClock === undefined ? {} : {transportClock: options.transportClock}),
+        ...(options.connectionClose === undefined ? {} : {connectionClose: options.connectionClose}),
         ...(setupInput?.fragmentSize === undefined ? {} : {maxFrameLength: setupInput.fragmentSize}),
         ...(mediaListener === undefined ? {} : {mediaListener})
     };
