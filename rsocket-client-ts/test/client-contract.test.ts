@@ -5,6 +5,7 @@ import type {Subscription} from "reactor-core-ts";
 import {
     CancelFrame,
     ErrorFrame,
+    type Frame,
     FrameErrorCode,
     FrameFlag,
     FrameType,
@@ -36,6 +37,13 @@ import {
     metadataMimeType,
     tick
 } from "./client-test-helpers.js";
+
+/** Inspect the suspended queue without exposing it through the public requester. */
+interface SuspendedQueue {
+    readonly pendingFrames?: Frame[];
+    readonly pendingFrameBytes: number;
+    queueFrame(frame: Frame): void;
+}
 
 /** MIME codec used to verify failures before a request reaches the wire. */
 class ThrowingMimeType extends MimeType<unknown> {
@@ -1068,6 +1076,85 @@ describe("RSocketClient transport contract", () => {
         expect(demand).toHaveLength(2);
         expect(demand.every((request) => request instanceof RequestNFrame)).toBe(true);
         expect(demand.map((request) => request.request)).toEqual([MAX_REQUEST_N, MAX_REQUEST_N]);
+        client.close();
+    });
+
+    it("bounds coalesced demand by entry count and reclaims bytes on cancellation", async () => {
+        const first = new FakeTransportConnection();
+        const client = await RSocketClient.connect(options(first, "resume-token"));
+        first.disconnect();
+        await tick();
+        const queue = client as unknown as SuspendedQueue;
+        queue.queueFrame(new RequestNFrame(1, 2));
+        queue.queueFrame(new RequestNFrame(1, 3));
+        expect(queue.pendingFrameBytes).toBe(10);
+        queue.queueFrame(new CancelFrame(1));
+        expect(queue.pendingFrameBytes).toBe(6);
+
+        for (let i = 1; i < 4_096; i++) queue.queueFrame(new RequestNFrame(3, MAX_REQUEST_N));
+        expect(queue.pendingFrames).toHaveLength(4_096);
+        expect(queue.pendingFrameBytes).toBe(6 + 4_095 * 10);
+        expect(() => queue.queueFrame(new RequestNFrame(3, 1))).toThrow("pending-frame capacity exceeded");
+        expect(queue.pendingFrames).toBeUndefined();
+        expect(queue.pendingFrameBytes).toBe(0);
+        expect(client.isSuspended).toBe(false);
+    });
+
+    it("terminates pending interactions instead of evicting an unsent payload", async () => {
+        const first = new FakeTransportConnection();
+        const client = await RSocketClient.connect(options(first, "resume-token"));
+        const pending = client.requestResponse({data: {id: 1}}).block().catch(error => error);
+        first.disconnect();
+        await tick();
+        const queue = client as unknown as SuspendedQueue;
+        const limit = 2 * 1024 * 1024;
+        queue.queueFrame(new PayloadFrame(1, PayloadFlag.NEXT, undefined,
+            WellKnownMimeType.APPLICATION_OCTET_STREAM.toPayload(new Uint8Array(limit - 6))));
+        expect(queue.pendingFrameBytes).toBe(limit);
+
+        const second = new FakeTransportConnection();
+        const opening = RSocketClient.resume(options(second, "resume-token"), {client});
+        expect(() => queue.queueFrame(new CancelFrame(3))).toThrow("pending-frame capacity exceeded");
+        await expect(opening).rejects.toThrow("no longer resumable");
+        expect(second.sent).toHaveLength(0);
+        expect(second.isOpen).toBe(false);
+        expect(await pending).toMatchObject({
+            name: "RSocketConnectionError",
+            message: expect.stringContaining("pending-frame capacity exceeded")
+        });
+        expect(queue.pendingFrames).toBeUndefined();
+        expect(queue.pendingFrameBytes).toBe(0);
+        expect(client.isSuspended).toBe(false);
+    });
+
+    it("counts only the unsent suffix when transport fails again during a Resume flush", async () => {
+        const first = new FakeTransportConnection();
+        const client = await RSocketClient.connect(options(first, "resume-token"));
+        first.disconnect();
+        await tick();
+        const queue = client as unknown as SuspendedQueue;
+        queue.queueFrame(new CancelFrame(1));
+        queue.queueFrame(new CancelFrame(3));
+        expect(queue.pendingFrameBytes).toBe(12);
+
+        const second = new AmbiguousWriteTransport();
+        const failed = RSocketClient.resume(options(second, "resume-token"), {client});
+        await tick();
+        second.failAfterNextWrite = true;
+        second.receive(new ResumeOkFrame(0n).toUint8Array());
+        await expect(failed).rejects.toThrow("write outcome is unknown");
+        expect(frame(second.sent[1]).header.streamId).toBe(1);
+        expect(queue.pendingFrameBytes).toBe(6);
+
+        const third = new FakeTransportConnection();
+        const resumed = RSocketClient.resume(options(third, "resume-token"), {client});
+        await tick();
+        third.receive(new ResumeOkFrame(6n).toUint8Array());
+        await resumed;
+        expect(third.sent).toHaveLength(2);
+        expect(frame(third.sent[1]).header.streamId).toBe(3);
+        expect(queue.pendingFrames).toBeUndefined();
+        expect(queue.pendingFrameBytes).toBe(0);
         client.close();
     });
 
