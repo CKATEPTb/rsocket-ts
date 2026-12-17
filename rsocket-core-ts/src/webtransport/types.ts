@@ -1,5 +1,6 @@
 /** Structural WebTransport contracts shared by browser and server adapters. */
 import type {RSocketTransportConnection} from "@/transport/types.js";
+import type {RSocketTransportClock} from "@/timers/index.js";
 
 /** Reader returned by a WHATWG-compatible readable stream. */
 export interface RSocketWebTransportReader<T> {
@@ -111,6 +112,8 @@ export interface RSocketWebTransportConnectionOptions {
     readonly unreliableFireAndForget?: boolean;
     /** Optional timeout for the WebTransport session handshake. */
     readonly timeoutMs?: number;
+    /** Clock used for the WebTransport session handshake deadline. */
+    readonly transportClock?: RSocketTransportClock;
     /** Optional cancellation signal for the WebTransport session handshake. */
     readonly abortSignal?: AbortSignal;
 }
