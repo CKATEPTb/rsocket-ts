@@ -63,10 +63,11 @@ import {
 } from "rsocket-client-ts";
 ```
 
-A disconnected `RSocket` exposes only:
+The requester exposes these methods
 
 ```text
 connect
+disconnect
 metadataPush
 media
 metadataUpdate
@@ -77,9 +78,9 @@ requestChannel
 process
 ```
 
-The value emitted by `connect()` exposes the same request methods and
-`disconnect`, but not `connect`. There are no transport constructors, internal
-session classes, default export, or technical package subpaths.
+Call `socket.disconnect()` to cancel an opening connection, stop retries or
+close an active or suspended session. The value emitted by `connect()` also
+supports `disconnect()`. Start a new connection through the original requester.
 
 ## Transports
 
@@ -257,6 +258,13 @@ channel.complete();
 
 Outbound channel items stay queued until the responder sends `REQUEST_N`.
 
+By default, the client reads one item ahead after sending a channel payload so
+a finite source can signal completion without another credit. For a live queue
+that selects a command at read time, call `super({channelPrefetch: false})` in
+the `RequestChannelController` constructor. After the opening frame, each
+iterator read then waits for responder credit, including the final read that
+detects completion.
+
 ## Metadata and authentication
 
 Use codecs from `rsocket-frames-ts` to create typed protocol metadata:
@@ -359,9 +367,9 @@ socket.process(signIn, {
 });
 ```
 
-Controller subclasses expose only the required `route`, the applicable `data`
-or `response` override, and public `log(...)`. Dispatch and reconnect machinery
-remain private.
+Controllers expose their read-only `kind` and `options`. Alongside `data` and
+`response`, subclasses can override `payload(...args)` to decorate the routed
+envelope or `input(source)` to supply a channel's routing prefix.
 
 Controller routes are merged with persistent authentication when SETUP uses
 composite metadata.
@@ -405,7 +413,28 @@ new RSocket({
 The client creates the token, tracks byte positions, replays unacknowledged
 frames, and attempts `RESUME` while the TTL remains valid. If the responder
 rejects Resume or the TTL expires, the client reports the event and falls back
-to a fresh SETUP session. Calling `disconnect()` stops reconnect attempts.
+to a fresh SETUP session. The replay window holds up to 8 MiB or 16,384 sent
+frames. A request for older bytes requires a fresh SETUP. While suspended,
+the session queues up to 2 MiB or 4,096 unsent frames. Overflow fails the
+session and its pending work.
+
+The first retry runs in a microtask by default. Configure `initialDelayMs`,
+`minDelayMs`, `maxDelayMs`, `growFactor`, `jitter`, `minUptimeMs` and
+`maxAttempts` under `reconnect` to tune backoff. A retained session can still
+resume within its TTL after reaching the retry limit. Invalid, unsupported or
+rejected SETUP stops automatic retries.
+
+By default, the client waits for active streams to finish when the responder
+sends `CONNECTION_CLOSE`. For persistent subscriptions, set the top-level
+`connectionClose` option to `"terminate"`. The requester sends `CANCEL` for
+each open request before closing the transport. This ends subscriptions and
+fails pending requests locally. A cancelled write may already have taken effect.
+If reconnect is enabled, the next connection starts a fresh session without
+replaying in-flight requests.
+
+The optional top-level `transportClock` supplies `setTimeout`, `clearTimeout`,
+`setInterval` and `clearInterval` for opening, request deadlines, heartbeats,
+reconnect and Resume. Each requester uses `globalThis` by default.
 
 ## Setup and logging
 

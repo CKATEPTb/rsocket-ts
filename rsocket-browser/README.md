@@ -215,6 +215,8 @@ The public options are intentionally small:
 | `setup.protocols` | Optional WebSocket subprotocol or ordered preference list. |
 | `setup.transport` | Optional `(url) => WebSocketLike` factory for WebSocket URLs. |
 | `webTransport` | Optional WebTransport factory, mapping limits, datagram mode, and media receiver. |
+| `transportClock` | Optional timer provider for opening, requests, heartbeats, reconnect and Resume. Supply `setTimeout`, `clearTimeout`, `setInterval` and `clearInterval`. Defaults to `globalThis`. |
+| `connectionClose` | On responder `CONNECTION_CLOSE`, `"drain"` waits for active streams to finish (default). With `"terminate"`, the requester sends `CANCEL` for each open stream and fails pending work before closing the transport. |
 | `reconnect` | Enables/disables reconnect and optionally configures Resume. |
 | `events` | Constructor-time connection lifecycle handlers. |
 | `log` | Frame and connection lifecycle logging. |
@@ -498,6 +500,12 @@ connection.process(ChatController, [
 ]);
 ```
 
+For a live command queue, pass `super({channelPrefetch: false})` in the
+`RequestChannelController` constructor. After the opening frame, the client
+will wait for `REQUEST_N` before pulling from the iterator. Keep the default
+one-item look-ahead for finite sources that need to signal completion without
+an extra credit.
+
 Class declarations are instantiated once per socket, which reuses encoded route
 metadata. Pass an instance when request options, logging, or instance state are
 needed:
@@ -531,8 +539,9 @@ class FindUserController extends RequestResponseController<number, string> {
 }
 ```
 
-Those overrides, `route`, and public `log(...)` are the complete controller
-extension surface. Transport, reconnect, and dispatch hooks stay internal.
+Controllers expose their read-only `kind` and `options`. Override
+`payload(...args)` to decorate a routed request, or `input(source)` on a
+channel to send the route with its first item.
 
 Controller routes work with direct RSocket routing metadata or composite
 metadata. With composite metadata, a route is merged with persistent entries
@@ -543,7 +552,13 @@ such as authentication.
 Automatic reconnect is enabled by default for both browser transports.
 Unexpected disconnects, browser offline/online transitions, tab wakeups, and
 mobile sleep/wake cycles trigger a new connection attempt. Calling
-`disconnect()` stops that process.
+`socket.disconnect()` also cancels a pending first connection.
+
+The first retry runs in a microtask by default. The `reconnect` object accepts
+`initialDelayMs`, `minDelayMs`, `maxDelayMs`, `growFactor`, `jitter`,
+`minUptimeMs` and `maxAttempts`. The client checks elapsed uptime on close
+even when background tabs delay timers. A rejected, invalid or unsupported
+SETUP stops automatic retries.
 
 Without Resume, reconnect opens a fresh RSocket session with `SETUP`. Enable
 protocol Resume by specifying how long the backend retains resumable state:
@@ -623,10 +638,9 @@ if (connected) {
 }
 ```
 
-- A disconnected socket exposes interactions, `metadataPush`, `media`,
-  `metadataUpdate`, `process`, and `connect`.
-- A connected socket exposes the same request API plus `disconnect`, but no
-  second `connect` method.
+- The requester exposes interactions, `metadataPush`, `media`,
+  `metadataUpdate`, `process`, `connect`, and `disconnect`.
+- The connected handle exposes the same request API and `disconnect`.
 - Requests subscribed before a connection is available wait for the current
   connection attempt. Calling `connect()` explicitly during application startup
   usually makes failure handling clearer.
