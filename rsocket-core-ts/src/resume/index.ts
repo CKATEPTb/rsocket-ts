@@ -1,13 +1,17 @@
 /** Position-aware outbound frame retention shared by client and server Resume. */
-import type {Frame} from "rsocket-frames-ts";
+import {type Frame, FrameErrorCode} from "rsocket-frames-ts";
 import {RSocketProtocolError} from "@/errors/index.js";
+
+/** Default replay window for copies of frames sent on the live transport. */
+const REPLAY_BYTES = 8 * 1024 * 1024;
+const REPLAY_FRAMES = 16_384;
 
 /** Callback writing retained bytes without assigning another implied position. */
 export type RSocketReplayEmitter = (frame: Frame | undefined, bytes: Uint8Array) => void;
 
 /** Configuration for bounded replay storage and optional diagnostic frame retention. */
 export interface RSocketReplayBufferOptions {
-    /** Maximum serialized bytes retained at once; defaults to unbounded. */
+    /** Strict byte limit. Omit for a rolling window of 8 MiB or 16,384 frames, whichever fills first. */
     readonly maxBytes?: number;
     /** Whether decoded frame objects are retained alongside serialized bytes. */
     readonly retainFrames?: boolean;
@@ -20,6 +24,7 @@ export class RSocketReplayBuffer {
     private readonly bytes: Array<Uint8Array | undefined> = [];
     private readonly frames: Array<Frame | undefined> | undefined;
     private readonly maximumBytes: number;
+    private readonly evictOldest: boolean;
     private head = 0;
     private retainedBytes = 0;
     private originPosition = 0n;
@@ -28,11 +33,12 @@ export class RSocketReplayBuffer {
 
     /** Validates storage options once for the lifetime of the logical session. */
     constructor(options: RSocketReplayBufferOptions = {}) {
-        const maximum = options.maxBytes ?? Number.POSITIVE_INFINITY;
+        const maximum = options.maxBytes ?? REPLAY_BYTES;
         if (maximum !== Number.POSITIVE_INFINITY && (!Number.isSafeInteger(maximum) || maximum <= 0)) {
             throw new RangeError("RSocket Resume maxBytes must be a positive safe integer");
         }
         this.maximumBytes = maximum;
+        this.evictOldest = options.maxBytes === undefined;
         this.frames = options.retainFrames === false ? undefined : [];
     }
 
@@ -46,7 +52,7 @@ export class RSocketReplayBuffer {
 
     /** Retains one positional frame and returns its exclusive end position. */
     record(start: bigint, frame: Frame | undefined, bytes: Uint8Array): bigint {
-        if (this.retainedBytes + bytes.byteLength > this.maximumBytes) {
+        if (!this.evictOldest && this.retainedBytes + bytes.byteLength > this.maximumBytes) {
             throw new RSocketProtocolError(
                 `RSocket Resume replay buffer exceeded ${this.maximumBytes} bytes`
             );
@@ -68,12 +74,24 @@ export class RSocketReplayBuffer {
         this.bytes.push(bytes);
         this.frames?.push(frame);
         this.retainedBytes += bytes.byteLength;
+        if (this.evictOldest) {
+            // Eviction limits future Resume attempts without advancing the peer's ACK.
+            while (this.retainedBytes > this.maximumBytes || this.entries.length - this.head > REPLAY_FRAMES) {
+                this.advanceHead(this.head + 1);
+            }
+            this.compact();
+        }
         return end;
     }
 
     /** Drops frames acknowledged by a monotonic peer position. */
     acknowledge(position: bigint, currentPosition: bigint): void {
         if (position <= this.acknowledgedPosition) return;
+        if (this.evictOldest && position < this.firstAvailablePosition(currentPosition)) {
+            // A delayed KEEPALIVE may still acknowledge an already evicted prefix.
+            this.acknowledgedPosition = position;
+            return;
+        }
         const nextHead = this.positionIndex(position, currentPosition);
         this.acknowledgedPosition = position;
         if (nextHead <= this.head) return;
@@ -94,19 +112,31 @@ export class RSocketReplayBuffer {
 
     /** Replays the retained snapshot at or after one acknowledged position. */
     replayFrom(position: bigint, currentPosition: bigint, emit: RSocketReplayEmitter): void {
-        if (position < this.firstAvailablePosition(currentPosition)) {
-            throw new RSocketProtocolError("RSocket Resume requested frames that are no longer retained");
+        const firstAvailable = this.firstAvailablePosition(currentPosition);
+        if (position < firstAvailable) {
+            if (!this.evictOldest) {
+                throw new RSocketProtocolError("RSocket Resume requested frames that are no longer retained");
+            }
+            const cause = new RSocketProtocolError(
+                `RSocket Resume position ${position} is no longer available; earliest retained position is ${firstAvailable}`
+            );
+            throw new RSocketProtocolError("RSocket Resume requested frames that are no longer available", {
+                code: FrameErrorCode.REJECTED_RESUME, streamId: 0, cause
+            });
         }
         const nextHead = this.positionIndex(position, currentPosition);
         if (position > this.acknowledgedPosition) this.acknowledgedPosition = position;
         this.advanceHead(nextHead);
         this.compact();
+        if (this.entries.length === 0) return;
 
-        // Frames recorded reentrantly by `emit` belong after this replay pass.
-        const replayEnd = this.entries.length;
-        for (let index = this.head; index < replayEnd; index += 1) {
-            const bytes = this.bytes[index];
-            if (bytes !== undefined) emit(this.frames?.[index], bytes);
+        // A reentrant record() may evict or compact entries still needed by this pass.
+        const bytes = this.evictOldest ? this.bytes.slice(this.head) : this.bytes;
+        const frames = this.evictOldest ? this.frames?.slice(this.head) : this.frames;
+        const replayEnd = bytes.length;
+        for (let index = this.evictOldest ? 0 : this.head; index < replayEnd; index += 1) {
+            const value = bytes[index];
+            if (value !== undefined) emit(frames?.[index], value);
         }
     }
 
@@ -149,7 +179,7 @@ export class RSocketReplayBuffer {
         throw new RSocketProtocolError("RSocket peer reported a position inside a frame");
     }
 
-    /** Releases acknowledged entries and updates retained byte accounting. */
+    /** Releases acknowledged or evicted entries and updates retained byte accounting. */
     private advanceHead(nextHead: number): void {
         for (let index = this.head; index < nextHead; index += 1) {
             const bytes = this.bytes[index];
