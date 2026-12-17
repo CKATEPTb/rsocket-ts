@@ -1,6 +1,6 @@
 /** Transport-neutral state machine coordinating Resume and fresh SETUP fallback. */
 import {FrameErrorCode} from "rsocket-frames-ts";
-import {RSocketConnectionError, unrefTimer} from "rsocket-core-ts";
+import {RSocketConnectionError, type RSocketTimerHandle, type RSocketTransportClock, unrefTimer} from "rsocket-core-ts";
 import {
     normalizeResumeOptions,
     type RSocketResumeOptionInput,
@@ -45,11 +45,13 @@ export class RSocketResumeCoordinator<Client extends RSocketResumableSession> {
     private currentToken: string | undefined;
     private retainedClient: Client | undefined;
     private deadlineAt = 0;
-    private expiryTimer: ReturnType<typeof setTimeout> | undefined;
+    private readonly transportClock: RSocketTransportClock;
+    private expiryTimer: RSocketTimerHandle | undefined;
 
     /** Creates a coordinator from public reconnect options. */
-    constructor(input: RSocketResumeOptionInput = {}) {
+    constructor(input: RSocketResumeOptionInput & {readonly transportClock?: RSocketTransportClock} = {}) {
         const options = normalizeResumeOptions(input);
+        this.transportClock = input.transportClock ?? globalThis;
         this.options = options;
         this.currentToken = options.token;
     }
@@ -196,7 +198,7 @@ export class RSocketResumeCoordinator<Client extends RSocketResumableSession> {
 
     /** Schedules terminal cleanup when no transport attempt arrives before backend TTL. */
     private scheduleExpiry(client: Client, delayMs: number): void {
-        const timer = setTimeout(() => {
+        const timer = this.transportClock.setTimeout(() => {
             if (this.expiryTimer !== timer || this.retainedClient !== client) return;
             this.expiryTimer = undefined;
             this.retainedClient = undefined;
@@ -216,7 +218,7 @@ export class RSocketResumeCoordinator<Client extends RSocketResumableSession> {
 
     /** Cancels the pending Resume expiry deadline without touching retained state. */
     private clearExpiryTimer(): void {
-        if (this.expiryTimer !== undefined) clearTimeout(this.expiryTimer);
+        if (this.expiryTimer !== undefined) this.transportClock.clearTimeout(this.expiryTimer);
         this.expiryTimer = undefined;
     }
 
@@ -241,7 +243,7 @@ function isRetryableResumeError(error: unknown): boolean {
 }
 
 /** Whether a server definitively rejected the token-bearing SETUP attempt. */
-function isSetupRejection(error: unknown): boolean {
+export function isSetupRejection(error: unknown): boolean {
     return hasErrorCode(error, FrameErrorCode.INVALID_SETUP) ||
         hasErrorCode(error, FrameErrorCode.UNSUPPORTED_SETUP) ||
         hasErrorCode(error, FrameErrorCode.REJECTED_SETUP);

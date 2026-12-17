@@ -26,6 +26,8 @@ import {
     isPromiseLike,
     type RSocketPayloadFrame,
     type RSocketPayloadInput,
+    type RSocketTimerHandle,
+    type RSocketTransportClock,
     unrefTimer
 } from "rsocket-core-ts";
 import {
@@ -58,7 +60,7 @@ import {
     type RSocketReconnectOptions,
     type RSocketReconnectSignals
 } from "@/reconnect/index.js";
-import {RSocketResumeCoordinator} from "@/resume/coordinator.js";
+import {isSetupRejection, RSocketResumeCoordinator} from "@/resume/coordinator.js";
 import {
     EMPTY_REQUEST_OPTIONS,
     requestOptionsFromMimeTypes,
@@ -189,8 +191,11 @@ export class RSocket<D = unknown, M = unknown> {
     private anyEventListeners: Set<RSocketAnyConnectionEventListener> | undefined;
     private client: RSocketClient<D, M> | undefined;
     private readyDeferred: Deferred<this> = deferred<this>();
-    private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
-    private stableConnectionTimer: ReturnType<typeof setTimeout> | undefined;
+    private readonly transportClock: RSocketTransportClock;
+    private pendingReconnect: {timer?: RSocketTimerHandle} | undefined;
+    private stableConnectionTimer: RSocketTimerHandle | undefined;
+    private connectedAt = 0;
+    private disconnectGeneration = 0;
     private reconnectAttempts = 0;
     private connectToken = 0;
     private connectAbortController: AbortController | undefined;
@@ -210,13 +215,14 @@ export class RSocket<D = unknown, M = unknown> {
         metadataPush: this.metadataPush.bind(this) as ConnectedRSocket<D, M>["metadataPush"],
         media: this.media.bind(this),
         metadataUpdate: this.metadataUpdate.bind(this),
-        disconnect: (code?: number, reason?: string) => this.disconnectNow(code, reason)
+        disconnect: this.disconnect.bind(this)
     });
     /**
      * Creates a disconnected requester for the selected transport.
      */
     constructor(options: RSocketOptions<D, M>) {
         this.reconnectSignals = internalReconnectSignals(options);
+        this.transportClock = options.transportClock ?? globalThis;
         this.logger = options.log === undefined
             ? DISABLED_LOGGER
             : new RSocketLogger(options.log);
@@ -269,14 +275,15 @@ export class RSocket<D = unknown, M = unknown> {
     }
 
     /**
-     * Disconnects the active session but keeps the facade reusable.
+     * Cancels even a pending first connection or a suspended session. The facade stays reusable.
      */
-    private disconnectNow(code?: number, reason = "RSocket client disconnected"): DisconnectedRSocket<D, M> {
-        if (this.closeRequested && this.client === undefined && !this.connecting && this.reconnectTimer === undefined) {
+    disconnect(code?: number, reason = "RSocket client disconnected"): DisconnectedRSocket<D, M> {
+        if (this.closeRequested && this.client === undefined && !this.connecting && !this.pendingReconnect) {
             return this.disconnectedFacade();
         }
         if (this.isWebSocket) validateWebSocketClose(code, reason);
         this.closeRequested = true;
+        this.disconnectGeneration += 1;
         this.connectToken += 1;
         this.abortConnect();
         this.connecting = false;
@@ -570,6 +577,8 @@ export class RSocket<D = unknown, M = unknown> {
      */
     private handleClientClose(client: RSocketClient<D, M>, error: unknown): void {
         if (client !== this.client) return;
+        // A background browser may dispatch close before its overdue stability timer.
+        if (Date.now() - this.connectedAt >= this.minUptimeMs) this.reconnectAttempts = 0;
         this.resumeCoordinator.retain(client);
         this.client = undefined;
         this.lastError = error;
@@ -611,13 +620,20 @@ export class RSocket<D = unknown, M = unknown> {
         const attempt = this.reconnectAttempts + 1;
         const delayMs = this.nextReconnectDelay(attempt);
         this.reconnectAttempts = attempt;
-        const timer = setTimeout(() => {
-            if (this.reconnectTimer !== timer) return;
-            this.reconnectTimer = undefined;
+        const pending: {timer?: RSocketTimerHandle} = {};
+        this.pendingReconnect = pending;
+        const retry = () => {
+            if (this.pendingReconnect !== pending) return;
+            this.pendingReconnect = undefined;
             if (!this.closeRequested && !this.connecting) this.openConnection(true, error);
-        }, delayMs);
-        this.reconnectTimer = timer;
-        unrefTimer(timer);
+        };
+        // Skip throttled window timers on the first attempt. Repeated failures must
+        // yield to the event loop even if a delay is zero near the Resume deadline.
+        if (attempt === 1 && delayMs === 0) queueMicrotask(retry);
+        else {
+            pending.timer = this.transportClock.setTimeout(retry, delayMs);
+            unrefTimer(pending.timer);
+        }
         this.emitLifecycle({
             type: "reconnecting",
             attempt,
@@ -637,14 +653,21 @@ export class RSocket<D = unknown, M = unknown> {
      * Checks whether reconnect remains enabled by user intent.
      */
     private canReconnect(): boolean {
-        return !this.closeRequested && this.reconnectOptions.enabled;
+        return !this.closeRequested && this.reconnectOptions.enabled &&
+            (this.reconnectAttempts < (this.reconnectOptions.maxAttempts ?? Infinity) || this.resumeCoordinator.canResume()) &&
+            !isSetupRejection(this.lastError);
     }
 
     /**
      * Calculates the next reconnect delay while preserving the resume deadline.
      */
     private nextReconnectDelay(attempt: number): number {
-        return this.resumeCoordinator.limitDelay(reconnectDelay(attempt));
+        return this.resumeCoordinator.limitDelay(reconnectDelay(attempt, this.reconnectOptions));
+    }
+
+    /** Minimum healthy time for this connection to reset its backoff. */
+    private get minUptimeMs(): number {
+        return this.reconnectOptions.minUptimeMs ?? RECONNECT_MIN_UPTIME_MS;
     }
 
     /**
@@ -652,16 +675,17 @@ export class RSocket<D = unknown, M = unknown> {
      */
     private markConnectionStableAfterUptime(client: RSocketClient<D, M>, reconnect: boolean): void {
         this.clearStableConnectionTimer();
-        if (!reconnect) {
+        this.connectedAt = Date.now();
+        if (!reconnect || this.minUptimeMs === 0) {
             this.reconnectAttempts = 0;
             return;
         }
 
-        const timer = setTimeout(() => {
+        const timer = this.transportClock.setTimeout(() => {
             if (this.stableConnectionTimer !== timer) return;
             this.stableConnectionTimer = undefined;
             if (client === this.client && !client.isClosed) this.reconnectAttempts = 0;
-        }, RECONNECT_MIN_UPTIME_MS);
+        }, this.minUptimeMs);
         this.stableConnectionTimer = timer;
         unrefTimer(timer);
     }
@@ -721,9 +745,9 @@ export class RSocket<D = unknown, M = unknown> {
      * Cancels a pending reconnect timer when present.
      */
     private clearReconnectTimer(): void {
-        if (this.reconnectTimer === undefined) return;
-        clearTimeout(this.reconnectTimer);
-        this.reconnectTimer = undefined;
+        const pending = this.pendingReconnect;
+        this.pendingReconnect = undefined;
+        if (pending?.timer !== undefined) this.transportClock.clearTimeout(pending.timer);
     }
 
     /**
@@ -731,7 +755,7 @@ export class RSocket<D = unknown, M = unknown> {
      */
     private clearStableConnectionTimer(): void {
         if (this.stableConnectionTimer === undefined) return;
-        clearTimeout(this.stableConnectionTimer);
+        this.transportClock.clearTimeout(this.stableConnectionTimer);
         this.stableConnectionTimer = undefined;
     }
 
@@ -812,8 +836,12 @@ export class RSocket<D = unknown, M = unknown> {
     /**
      * Defers a one-shot interaction until a low-level client is connected.
      */
-    private withReadyClientMono<T>(factory: (client: RSocketClient<D, M>) => Mono<T>): Mono<T> {
+    private withReadyClientMono<T>(
+        factory: (client: RSocketClient<D, M>) => Mono<T>,
+        pendingGeneration?: number
+    ): Mono<T> {
         return Mono.defer(() => {
+            if (pendingGeneration !== undefined) this.checkPendingDispatch(pendingGeneration);
             const client = this.currentClient();
             if (client !== undefined) return factory(client);
             try {
@@ -821,7 +849,8 @@ export class RSocket<D = unknown, M = unknown> {
             } catch (error) {
                 return Mono.error(error);
             }
-            return this.readyDeferred.mono().map(() => this.requireClient()).flatMap(factory);
+            const generation = this.disconnectGeneration;
+            return this.readyDeferred.mono().flatMap(() => this.withReadyClientMono(factory, generation));
         });
     }
 
@@ -829,25 +858,27 @@ export class RSocket<D = unknown, M = unknown> {
      * Defers a streaming interaction until a low-level client is connected.
      */
     private withReadyClientFlux<T extends RSocketPayloadFrame>(
-        factory: (client: RSocketClient<D, M>) => RSocketFlux<T>
+        factory: (client: RSocketClient<D, M>) => RSocketFlux<T>,
+        pendingGeneration?: number
     ): RSocketFlux<T> {
         return RSocketFlux.deferSource((signal) => {
+            if (pendingGeneration !== undefined) this.checkPendingDispatch(pendingGeneration);
             const client = this.currentClient();
-            return client !== undefined
-                ? factory(client)
-                : this.readyClient(signal).then((readyClient) => ({source: factory(readyClient)}));
+            if (client !== undefined) return factory(client);
+            this.ensureConnectionStarted();
+            const generation = this.disconnectGeneration;
+            return this.readyDeferred.wait(signal).then(() => ({
+                source: this.withReadyClientFlux(factory, generation)
+            }));
         });
     }
 
     /**
-     * Resolves with a connected low-level client after initial connect or reconnect.
+     * An explicit disconnect retires queued work even when the facade is immediately reused.
      */
-    private async readyClient(signal: AbortSignal): Promise<RSocketClient<D, M>> {
-        const client = this.currentClient();
-        if (client !== undefined) return client;
-        this.ensureConnectionStarted();
-        await this.readyDeferred.wait(signal);
-        return this.requireClient();
+    private checkPendingDispatch(generation: number): void {
+        if (generation !== this.disconnectGeneration) throw new RSocketConnectionError("RSocket is disconnected");
+        if (!this.connected && this.readyDeferred.settled) throw this.lastError;
     }
 
     /**
@@ -855,7 +886,9 @@ export class RSocket<D = unknown, M = unknown> {
      */
     private ensureConnectionStarted(): void {
         this.validateConnectOptions();
-        if (this.connected || this.connecting || this.reconnectTimer !== undefined) return;
+        if (this.connected || this.connecting || this.pendingReconnect) return;
+        this.reconnectAttempts = 0;
+        this.lastError = undefined;
         this.closeRequested = false;
         this.ensureWakeListener();
         this.ensureReadyPending();
@@ -904,24 +937,6 @@ export class RSocket<D = unknown, M = unknown> {
      */
     private withClientMetadataOptions(options: RSocketRequestOptions): RSocketRequestOptions {
         return this.metadataStore.requestOptions(options);
-    }
-
-    /**
-     * Returns the current connected client or throws a user-facing error.
-     */
-    private requireClient(): RSocketClient<D, M> {
-        const client = this.currentClient();
-        if (client !== undefined) return client;
-        if (this.closeRequested) {
-            throw new RSocketConnectionError(
-                "RSocket is disconnected. Subscribe to socket.connect() before starting interactions.",
-                this.lastError
-            );
-        }
-        throw new RSocketConnectionError(
-            "RSocket is not connected. Subscribe to socket.connect() before starting interactions.",
-            this.lastError
-        );
     }
 
     /** Validates immutable protocol and transport options once on first connect. */
