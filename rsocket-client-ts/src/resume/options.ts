@@ -23,7 +23,7 @@ export interface RSocketResumeOptionInput {
     /** Reconnect options that may enable protocol Resume. */
     readonly reconnect?: boolean | {
         /** Resume policy; omit it to reconnect with a fresh SETUP. */
-        readonly resume?: RSocketResumePolicyInput;
+        readonly resume?: RSocketResumePolicyInput | false;
     };
 }
 
@@ -33,7 +33,7 @@ const DEFAULT_RESUME_TTL_MS = 300_000;
 /** Normalizes reconnect Resume options and generates an initial token when enabled. */
 export function normalizeResumeOptions(input: RSocketResumeOptionInput = {}): RSocketResumeOptions {
     const reconnect = input.reconnect;
-    const policy = typeof reconnect === "object" ? reconnect.resume : undefined;
+    const policy = typeof reconnect === "object" ? reconnect.resume || undefined : undefined;
     const enabled = policy !== undefined;
     return {
         enabled,
