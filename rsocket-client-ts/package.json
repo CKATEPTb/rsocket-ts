@@ -4,6 +4,9 @@
   "description": "Complete RSocket requester runtime with WebSocket, WebTransport, and TCP transports for TypeScript.",
   "type": "module",
   "main": "./dist/index.js",
+  "browser": {
+    "./dist/tcp/connection.js": false
+  },
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
