@@ -6,6 +6,8 @@ import {
     addWebSocketListener,
     observeAbort,
     RSocketConnectionError,
+    type RSocketTimerHandle,
+    type RSocketTransportClock,
     unrefTimer,
     removeWebSocketListener
 } from "rsocket-core-ts";
@@ -18,7 +20,8 @@ import {WS_CLOSED, WS_CLOSING, WS_OPEN} from "@/websocket/constants.js";
 export function openWebSocket(
     socket: RSocketWebSocket,
     timeoutMs: number | undefined,
-    abortSignal?: AbortSignal
+    abortSignal?: AbortSignal,
+    clock: RSocketTransportClock = globalThis
 ): Mono<void> {
     return Mono.create<void>((sink) => {
         if (abortSignal?.aborted) {
@@ -35,12 +38,12 @@ export function openWebSocket(
             return;
         }
 
-        let timeout: ReturnType<typeof setTimeout> | undefined;
+        let timeout: RSocketTimerHandle | undefined;
         let releaseAbort: (() => void) | undefined;
         let settled = false;
 
         const cleanup = (): void => {
-            if (timeout !== undefined) clearTimeout(timeout);
+            if (timeout !== undefined) clock.clearTimeout(timeout);
             timeout = undefined;
             removeWebSocketListener(socket, "open", onOpen);
             removeWebSocketListener(socket, "error", onError);
@@ -98,7 +101,7 @@ export function openWebSocket(
         if (settled) return;
 
         if (timeoutMs !== undefined && timeoutMs > 0) {
-            timeout = setTimeout(() => {
+            timeout = clock.setTimeout(() => {
                 finish(() => sink.error(new RSocketConnectionError(`WebSocket connection timed out after ${timeoutMs}ms`)));
             }, timeoutMs);
             unrefTimer(timeout);

@@ -1,13 +1,21 @@
 /** Reactor wrappers around Node TCP socket events. */
 import type {Socket} from "node:net";
 import {Mono} from "reactor-core-ts";
-import {isTcpSocketOpen, observeAbort, RSocketConnectionError, unrefTimer} from "rsocket-core-ts";
+import {
+    isTcpSocketOpen,
+    observeAbort,
+    RSocketConnectionError,
+    type RSocketTimerHandle,
+    type RSocketTransportClock,
+    unrefTimer
+} from "rsocket-core-ts";
 
 /** Completes when a connecting TCP socket becomes writable. */
 export function openTcpSocket(
     socket: Socket,
     timeoutMs: number | undefined,
-    abortSignal?: AbortSignal
+    abortSignal?: AbortSignal,
+    clock: RSocketTransportClock = globalThis
 ): Mono<void> {
     return Mono.create<void>((sink) => {
         if (abortSignal?.aborted) {
@@ -23,11 +31,11 @@ export function openTcpSocket(
             return;
         }
 
-        let timeout: ReturnType<typeof setTimeout> | undefined;
+        let timeout: RSocketTimerHandle | undefined;
         let releaseAbort: (() => void) | undefined;
         let settled = false;
         const cleanup = (): void => {
-            if (timeout !== undefined) clearTimeout(timeout);
+            if (timeout !== undefined) clock.clearTimeout(timeout);
             timeout = undefined;
             removeSocketListener(socket, "connect", onConnect);
             removeSocketListener(socket, "error", onError);
@@ -65,7 +73,7 @@ export function openTcpSocket(
         if (isTcpSocketOpen(socket)) onConnect();
         else if (socket.destroyed) onClose();
         if (!settled && timeoutMs !== undefined && timeoutMs > 0) {
-            timeout = setTimeout(() => finish(() => sink.error(
+            timeout = clock.setTimeout(() => finish(() => sink.error(
                 new RSocketConnectionError(`TCP connection timed out after ${timeoutMs}ms`)
             )), timeoutMs);
             unrefTimer(timeout);

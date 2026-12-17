@@ -6,11 +6,14 @@ import type {
     PublisherInput as CorePublisherInput,
     RSocketFrameDirection as CoreRSocketFrameDirection,
     RSocketPayloadInput,
+    RSocketTransportClock,
     RSocketTransportConnection
 } from "rsocket-core-ts";
 
 /** Options supplied whenever a client opens a physical transport connection. */
 export interface RSocketTransportOpenOptions {
+    /** Clock used for physical transport handshake deadlines. */
+    readonly transportClock?: RSocketTransportClock;
     /** Maximum time allowed for the transport handshake, in milliseconds. */
     readonly timeoutMs?: number;
     /** Signal that aborts an in-progress transport handshake. */
@@ -35,8 +38,11 @@ export interface RSocketRequestOptions<D = unknown, M = unknown> {
     readonly timeout?: number;
 }
 
-/** Stream request options, named separately for interaction API readability. */
-export type RSocketStreamRequestOptions<D = unknown, M = unknown> = RSocketRequestOptions<D, M>;
+/** Options for streaming interactions. */
+export type RSocketStreamRequestOptions<D = unknown, M = unknown> = RSocketRequestOptions<D, M> & {
+    /** Read one item ahead to detect channel completion. Disable for demand-sensitive sources. */
+    readonly channelPrefetch?: boolean;
+};
 
 /** Request-channel outbound input source. */
 export type RSocketChannelInput<D = unknown, M = unknown> = PublisherInput<RSocketPayloadInput<D, M>>;
@@ -77,8 +83,16 @@ export interface RSocketSetupOptions<D = unknown, M = unknown> {
     readonly payload?: RSocketPayloadInput<D, M>;
 }
 
+/** Session policies shared by the public requester and its transport adapters. */
+export interface RSocketSessionOptions {
+    /** Per-requester scheduler for connection, heartbeat, request and reconnect timers. Defaults to globalThis. */
+    readonly transportClock?: RSocketTransportClock;
+    /** On CONNECTION_CLOSE, drain active streams (default) or send CANCEL for each before closing. */
+    readonly connectionClose?: "drain" | "terminate";
+}
+
 /** Configuration shared by all RSocket client transport adapters. */
-export interface RSocketClientConfiguration<D = unknown, M = unknown> {
+export interface RSocketClientConfiguration<D = unknown, M = unknown> extends RSocketSessionOptions {
     /** Optional raw frame activity listener. */
     readonly activityListener?: RSocketFrameActivityListener;
     /** Optional dynamic switch for frame activity delivery. */

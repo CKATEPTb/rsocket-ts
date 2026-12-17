@@ -2,6 +2,7 @@
 import {
     ReactiveWebSocketTransportConnection,
     RSocketConnectionError,
+    type RSocketTransportClock,
     type RSocketTransportCloseOptions
 } from "rsocket-core-ts";
 import type {RSocketTransportFactory} from "@/client/types.js";
@@ -34,9 +35,10 @@ export class ReactiveWebSocketConnection extends ReactiveWebSocketTransportConne
     constructor(
         socket: RSocketWebSocket,
         timeoutMs: number | undefined,
-        abortSignal?: AbortSignal
+        abortSignal?: AbortSignal,
+        transportClock?: RSocketTransportClock
     ) {
-        super(socket, openWebSocket(socket, timeoutMs, abortSignal), WS_CLOSE_RSOCKET_PROTOCOL_ERROR);
+        super(socket, openWebSocket(socket, timeoutMs, abortSignal, transportClock), WS_CLOSE_RSOCKET_PROTOCOL_ERROR);
     }
 
     /** Closes the WebSocket after validating WHATWG close constraints. */
@@ -52,11 +54,12 @@ export class ReactiveWebSocketConnection extends ReactiveWebSocketTransportConne
 export function createWebSocketTransport(options: RSocketWebSocketTransportOptions): RSocketTransportFactory {
     const endpoint = normalizeWebSocketEndpoint(options.url, options.protocols);
     const factory = options.webSocketFactory ?? defaultWebSocketFactory;
-    return ({timeoutMs, abortSignal}) => createReactiveWebSocketConnection(
+    return ({timeoutMs, abortSignal, transportClock}) => createReactiveWebSocketConnection(
         factory,
         endpoint,
         timeoutMs,
-        abortSignal
+        abortSignal,
+        transportClock
     );
 }
 
@@ -65,12 +68,13 @@ export function createReactiveWebSocketConnection(
     factory: RSocketWebSocketFactory,
     endpoint: NormalizedWebSocketEndpoint,
     timeoutMs: number | undefined,
-    abortSignal?: AbortSignal
+    abortSignal?: AbortSignal,
+    transportClock?: RSocketTransportClock
 ): ReactiveWebSocketConnection {
     let socket: RSocketWebSocket | undefined;
     try {
         socket = factory(endpoint.url, endpoint.protocols);
-        return new ReactiveWebSocketConnection(socket, timeoutMs, abortSignal);
+        return new ReactiveWebSocketConnection(socket, timeoutMs, abortSignal, transportClock);
     } catch (error) {
         if (socket !== undefined) {
             try {

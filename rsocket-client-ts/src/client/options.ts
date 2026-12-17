@@ -12,7 +12,8 @@ import {
 } from "rsocket-core-ts";
 import type {
     RSocketClientConfiguration,
-    RSocketFrameActivityListener
+    RSocketFrameActivityListener,
+    RSocketSessionOptions
 } from "@/client/types.js";
 
 /** Default interval between requester KEEPALIVE frames. */
@@ -47,7 +48,7 @@ export interface NormalizedSetup<D = unknown, M = unknown> {
 /**
  * Fully normalized client options consumed by `RSocketClient`.
  */
-export interface NormalizedClientOptions<D = unknown, M = unknown> {
+export interface NormalizedClientOptions<D = unknown, M = unknown> extends Required<RSocketSessionOptions> {
     /** Optional transport open timeout. */
     readonly connectTimeoutMs: number | undefined;
     /** Maximum serialized RSocket frame length accepted or sent. */
@@ -79,6 +80,8 @@ export function normalizeClientOptions<D, M>(
         : positiveMilliseconds(options.connectTimeoutMs, "connectTimeout");
     return {
         connectTimeoutMs,
+        transportClock: options.transportClock ?? globalThis,
+        connectionClose: options.connectionClose ?? "drain",
         maxFrameLength: frameLength(options.maxFrameLength ?? DEFAULT_MAX_FRAME_LENGTH),
         activityListener: options.activityListener,
         activityEnabled: options.activityEnabled,
