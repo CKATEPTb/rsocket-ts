@@ -15,8 +15,8 @@ import {
 } from "@/controllers/route.js";
 import {
     normalizeRSocketRoute,
-    type RSocketPayloadFrame,
-    type RSocketPayloadInput
+    type RSocketPayload,
+    type RSocketPayloadFrame
 } from "rsocket-core-ts";
 import type {
     RSocketControllerKind,
@@ -34,20 +34,19 @@ const CONTROLLER_STATE = Symbol("RSocketController.state");
 const CHANNEL_OUTBOUND = Symbol("RequestChannelController.outbound");
 
 /** Mutable runtime state shared by a controller and its cached processor view. */
-export interface ControllerRuntime {
-    readonly kind: RSocketControllerKind;
+interface ControllerRuntime<Kind extends RSocketControllerKind = RSocketControllerKind> {
+    readonly kind: Kind;
     readonly options: RSocketRequestOptions | undefined;
     logging: NormalizedRSocketLogOptions | undefined;
     channelInput: RSocketRouteChannelInputFactory | undefined;
-    decoder: ((payload: RSocketPayloadFrame) => unknown) | undefined;
     payload: RSocketRoutePayloadFactory | undefined;
 }
 
 /** Internal structural view used only after a public controller was materialized. */
 interface InternalController {
     readonly [CONTROLLER_STATE]: ControllerRuntime;
-    readonly route: RSocketControllerRoute;
-    data?(request: unknown): unknown;
+    payload(...args: readonly unknown[]): RSocketPayload;
+    input(source: RSocketChannelInput): RSocketChannelInput;
     response?(payload: RSocketPayloadFrame): unknown;
 }
 
@@ -75,24 +74,33 @@ export type AnyClassController =
 /**
  * Shared runtime behavior for class-based controllers.
  */
-abstract class RSocketRouteController<Options extends RSocketRequestOptions = RSocketRequestOptions> {
+abstract class RSocketRouteController<Kind extends RSocketControllerKind> {
     /** Immutable route metadata declared by each concrete controller class. */
     protected abstract readonly route: RSocketControllerRoute;
 
-    private readonly [CONTROLLER_STATE]: ControllerRuntime;
+    private readonly [CONTROLLER_STATE]: ControllerRuntime<Kind>;
 
     /**
      * Creates a route controller with optional per-request encoding options.
      */
-    constructor(kind: RSocketControllerKind, requestOptions?: Options) {
+    constructor(kind: Kind, requestOptions?: RSocketRequestOptions) {
         this[CONTROLLER_STATE] = {
             kind,
             options: requestOptions,
             logging: undefined,
             channelInput: undefined,
-            decoder: undefined,
             payload: undefined,
         };
+    }
+
+    /** Interaction model selected by the controller base class. */
+    get kind(): Kind {
+        return this[CONTROLLER_STATE].kind;
+    }
+
+    /** Request settings read at dispatch, including per-call decorator overrides. */
+    get options(): RSocketRequestOptions | undefined {
+        return this[CONTROLLER_STATE].options;
     }
 
     /**
@@ -110,23 +118,33 @@ abstract class RSocketRouteController<Options extends RSocketRequestOptions = RS
     }
 }
 
+/** Shared request encoding hooks for interactions with one outbound payload. */
+abstract class RSocketPayloadController<Kind extends RSocketControllerKind, Request>
+    extends RSocketRouteController<Kind> {
+    /** Converts a typed request value into the data sent to the declared route. */
+    protected data(request: Request): unknown {
+        return request;
+    }
+
+    /** Builds a routed envelope for this call. Subclasses can decorate its metadata. */
+    protected payload(...args: ControllerPayloadArgs<Request>): RSocketPayload {
+        const request = args.length === 0 ? undefined : this.data(args[0]);
+        const state = controllerRuntime(this);
+        const factory = state.payload ??= routePayloadFactory(normalizeRSocketRoute(this.route, false));
+        return factory(request);
+    }
+}
+
 /**
  * Base class for fire-and-forget controllers.
  *
  * Extend it and set `protected readonly route = "routeName"` in the subclass.
  */
 export abstract class FireAndForgetController<Request = void>
-    extends RSocketRouteController {
+    extends RSocketPayloadController<"fireAndForget", Request> {
     /** Creates a fire-and-forget declaration with optional request settings. */
     constructor(options?: RSocketRequestOptions) {
         super("fireAndForget", options);
-    }
-
-    /**
-     * Converts a typed request value into the data sent to the declared route.
-     */
-    protected data(request: Request): unknown {
-        return request;
     }
 }
 
@@ -137,17 +155,10 @@ export abstract class FireAndForgetController<Request = void>
  * decoded response body type.
  */
 export abstract class RequestResponseController<Request = void, Response = unknown>
-    extends RSocketRouteController {
+    extends RSocketPayloadController<"requestResponse", Request> {
     /** Creates a request-response declaration with optional request settings. */
     constructor(options?: RSocketRequestOptions) {
         super("requestResponse", options);
-    }
-
-    /**
-     * Converts a typed request value into the data sent to the declared route.
-     */
-    protected data(request: Request): unknown {
-        return request;
     }
 
     /**
@@ -165,17 +176,10 @@ export abstract class RequestResponseController<Request = void, Response = unkno
  * emitted for every response payload.
  */
 export abstract class RequestStreamController<Request = void, Response = unknown>
-    extends RSocketRouteController<RSocketStreamRequestOptions> {
+    extends RSocketPayloadController<"requestStream", Request> {
     /** Creates a request-stream declaration with optional request settings. */
     constructor(options?: RSocketStreamRequestOptions) {
         super("requestStream", options);
-    }
-
-    /**
-     * Converts a typed request value into the data sent to the declared route.
-     */
-    protected data(request: Request): unknown {
-        return request;
     }
 
     /**
@@ -193,12 +197,19 @@ export abstract class RequestStreamController<Request = void, Response = unknown
  * typed response item emitted by the responder.
  */
 export abstract class RequestChannelController<Outbound = unknown, Response = unknown>
-    extends RSocketRouteController<RSocketStreamRequestOptions> {
+    extends RSocketRouteController<"requestChannel"> {
     declare private readonly [CHANNEL_OUTBOUND]: Outbound;
 
     /** Creates a request-channel declaration with optional request settings. */
     constructor(options?: RSocketStreamRequestOptions) {
         super("requestChannel", options);
+    }
+
+    /** Prepends routing metadata lazily. Override to route the first outbound item itself. */
+    protected input(source: RSocketChannelInput<Outbound, any>): RSocketChannelInput {
+        const state = controllerRuntime(this);
+        const factory = state.channelInput ??= routeChannelInputFactory(normalizeRSocketRoute(this.route, false));
+        return factory(source);
     }
 
     /**
@@ -210,58 +221,36 @@ export abstract class RequestChannelController<Outbound = unknown, Response = un
 }
 
 /** Returns package-private controller state to the socket-scoped processor. */
-export function controllerRuntime(controller: AnyClassController): ControllerRuntime {
+export function controllerRuntime(controller: RSocketRouteController<RSocketControllerKind>): ControllerRuntime {
     return (controller as unknown as InternalController)[CONTROLLER_STATE];
 }
 
-/** Encodes a controller argument and adds cached routing metadata. */
+/** Invokes the controller's payload hook on the supplied instance or decorator. */
 export function controllerPayload(
     controller: AnyClassController,
-    state: ControllerRuntime,
     args: readonly unknown[]
-): RSocketPayloadInput<any, any> {
-    const internal = controller as unknown as InternalController;
-    const request = args.length === 0
-        ? undefined
-        : internal.data?.call(controller, args[0]);
-    return payloadFactory(internal, state)(request);
+): RSocketPayload {
+    return (controller as unknown as InternalController).payload(...args);
 }
 
-/** Adds cached routing metadata to a request-channel input source. */
+/** Invokes the channel hook without consuming the caller's source. */
 export function controllerChannelInput(
     controller: AnyClassController,
-    state: ControllerRuntime,
     input: RSocketChannelInput<any, any>
 ): RSocketChannelInput<any, any> {
-    return channelInputFactory(controller as unknown as InternalController, state)(input);
+    return (controller as unknown as InternalController).input(input);
 }
 
-/** Returns one cached decoder backed by the subclass's response extension point. */
-export function controllerDecoder(
-    controller: AnyClassController,
-    state: ControllerRuntime
-): (payload: RSocketPayloadFrame) => unknown {
+type ResponseDecoder = (payload: RSocketPayloadFrame) => unknown;
+// Proxies can share the underlying controller state while supplying different response hooks.
+const decoders = new WeakMap<AnyClassController, ResponseDecoder>();
+
+/** Reuses a decoder only for the exact controller instance supplied to process(). */
+export function controllerDecoder(controller: AnyClassController): ResponseDecoder {
+    const cached = decoders.get(controller);
+    if (cached !== undefined) return cached;
     const internal = controller as unknown as InternalController;
-    return state.decoder ??= (payload) => internal.response?.call(controller, payload);
-}
-
-/** Returns the route payload builder cached for one controller instance. */
-function payloadFactory(
-    controller: InternalController,
-    state: ControllerRuntime
-): RSocketRoutePayloadFactory {
-    return state.payload ??= routePayloadFactory(resolveRoute(controller));
-}
-
-/** Returns the routed channel builder cached for one controller instance. */
-function channelInputFactory(
-    controller: InternalController,
-    state: ControllerRuntime
-): RSocketRouteChannelInputFactory {
-    return state.channelInput ??= routeChannelInputFactory(resolveRoute(controller));
-}
-
-/** Validates a subclass's route declaration before its first request. */
-function resolveRoute(controller: InternalController): RSocketControllerRoute {
-    return normalizeRSocketRoute(controller.route, false);
+    const decode: ResponseDecoder = (payload) => internal.response?.(payload);
+    decoders.set(controller, decode);
+    return decode;
 }

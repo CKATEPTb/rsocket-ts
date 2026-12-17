@@ -37,44 +37,41 @@ export function processController<C extends AnyClassController>(
     args: ControllerArgs<C>
 ): ControllerReturn<C> {
     const runtime = controllerRuntime(controller);
-    switch (runtime.kind) {
+    const {kind, options} = controller;
+    switch (kind) {
         case "fireAndForget": {
-            const payload = controllerPayload(controller, runtime, args);
+            const payload = controllerPayload(controller, args);
             return logMono(
-                connection.fireAndForget(payload, runtime.options),
+                connection.fireAndForget(payload, options),
                 runtime.logging,
-                runtime.kind,
+                kind,
                 payload
             ) as ControllerReturn<C>;
         }
         case "requestResponse": {
-            const payload = controllerPayload(controller, runtime, args);
+            const payload = controllerPayload(controller, args);
             return logMono(
-                decodeMono(connection.requestResponse(payload, runtime.options), controllerDecoder(controller, runtime)),
+                decodeMono(connection.requestResponse(payload, options), controllerDecoder(controller)),
                 runtime.logging,
-                runtime.kind,
+                kind,
                 payload
             ) as ControllerReturn<C>;
         }
         case "requestStream": {
-            const payload = controllerPayload(controller, runtime, args);
+            const payload = controllerPayload(controller, args);
             return logFlux(
-                decodeFlux(connection.requestStream(payload, runtime.options), controllerDecoder(controller, runtime)),
+                decodeFlux(connection.requestStream(payload, options), controllerDecoder(controller)),
                 runtime.logging,
-                runtime.kind,
+                kind,
                 payload
             ) as ControllerReturn<C>;
         }
         case "requestChannel": {
-            const input = controllerChannelInput(
-                controller,
-                runtime,
-                args[0] as RSocketChannelInput<any, any>
-            );
+            const input = controllerChannelInput(controller, args[0] as RSocketChannelInput<any, any>);
             return logFlux(
-                decodeFlux(connection.requestChannel(input, runtime.options), controllerDecoder(controller, runtime)),
+                decodeFlux(connection.requestChannel(input, options), controllerDecoder(controller)),
                 runtime.logging,
-                runtime.kind,
+                kind,
                 input
             ) as ControllerReturn<C>;
         }

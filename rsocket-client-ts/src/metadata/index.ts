@@ -17,7 +17,7 @@ import {
     isChannelInputAsyncIterable,
     isChannelInputIterable
 } from "@/channel/input.js";
-import type {RSocketChannelInput, RSocketRequestOptions} from "@/client/types.js";
+import type {RSocketChannelInput, RSocketStreamRequestOptions} from "@/client/types.js";
 
 /** Shared immutable empty metadata list for request hot paths. */
 const EMPTY_METADATA_ENTRIES: readonly Metadata<any>[] = [];
@@ -92,7 +92,7 @@ interface MetadataPayloadEnvelope<D, M> {
  */
 export class RSocketMetadataStore {
     private readonly state: RSocketMetadataState = new Map();
-    private readonly metadataRequestOptions: RSocketRequestOptions;
+    private readonly metadataRequestOptions: RSocketStreamRequestOptions;
     private entries: readonly Metadata<any>[] = EMPTY_METADATA_ENTRIES;
     private value: Metadata<any> | undefined;
     private mergeCache: WeakMap<Metadata<any>, Metadata<any>> | undefined;
@@ -167,25 +167,22 @@ export class RSocketMetadataStore {
     }
 
     /** Selects composite request encoding when persistent metadata requires it. */
-    requestOptions(options: RSocketRequestOptions): RSocketRequestOptions {
+    requestOptions(options: RSocketStreamRequestOptions): RSocketStreamRequestOptions {
         if (
             this.entries.length === 0 &&
             !requiresMetadataAdaptation(options.metadataMimeType, this.setupMetadataMimeType)
         ) return options;
         if (sameMetadataMimeType(options.metadataMimeType, this.setupMetadataMimeType)) return options;
-        if (options.dataMimeType === undefined && options.timeout === undefined) {
+        const {dataMimeType, timeout, channelPrefetch} = options;
+        if (dataMimeType === undefined && timeout === undefined && channelPrefetch === undefined) {
             return this.metadataRequestOptions;
         }
-        const next: RSocketRequestOptions = {
-            metadataMimeType: this.setupMetadataMimeType
+        return {
+            metadataMimeType: this.setupMetadataMimeType,
+            ...(dataMimeType === undefined ? {} : {dataMimeType}),
+            ...(timeout === undefined ? {} : {timeout}),
+            ...(channelPrefetch === undefined ? {} : {channelPrefetch})
         };
-        if (options.dataMimeType !== undefined) {
-            (next as {dataMimeType?: RSocketRequestOptions["dataMimeType"]}).dataMimeType = options.dataMimeType;
-        }
-        if (options.timeout !== undefined) {
-            (next as {timeout?: number}).timeout = options.timeout;
-        }
-        return next;
     }
 
     /** Lazily allocates the identity cache used for per-request metadata overlays. */
